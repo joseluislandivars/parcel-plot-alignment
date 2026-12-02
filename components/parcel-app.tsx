@@ -178,7 +178,7 @@ export function ParcelApp() {
           </div>
           <div className="flex flex-col gap-2 px-4 py-3">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFile={(file) => void chooseBoundary(file)} />
-            <FileSlot label={t("Orthomosaic")} hint={t("GeoTIFF. An external .ovr is optional.")} file={rgbFile} accept=".tif,.tiff" onFile={setRgbFile} />
+            <FileSlot label={t("Orthomosaic")} hint={t("GeoTIFF. An external .ovr is optional.")} note={t("RGB GeoTIFF with red, green and blue as bands 1–3. An extra alpha band is ignored.")} file={rgbFile} accept=".tif,.tiff" onFile={setRgbFile} />
             <FileSlot label={t("Orthomosaic overview")} hint={t("Optional")} file={rgbOvr} accept=".ovr,.tif,.tiff" onFile={setRgbOvr} />
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
             <FileSlot label={t("DSM overview")} hint={t("Optional")} file={dsmOvr} accept=".ovr,.tif,.tiff" onFile={setDsmOvr} />
@@ -280,8 +280,8 @@ export function ParcelApp() {
               <li>{t("A phone GPS is typically off by 3–5 m or more. That is not enough for plant height or biomass.")}</li>
               <li>{t("Survey GCPs with a GNSS receiver and RTK, on a tripod over the target center (for example an Emlid RS2+). That typically gets about 1–2 cm horizontal and 2–3 cm vertical.")}</li>
               <li>{t("One correction service is u-blox Thingstream PointPerfect Flex, which sends RTCM over NTRIP/IP. That is only a suggestion.")}</li>
-              <li>{t("If no GNSS receiver is available, keeping GCPs in the same spots each flight still helps the flights line up for vegetation indices.")}</li>
-              <li>{t("Even with an RTK drone, survey the GCPs with GNSS and a tripod. That is the only way to check the accuracy.")}</li>
+              <li>{t("Without a GNSS receiver, keep the GCPs in the same spots and process every flight with the same GCP coordinate file; the dates will line up with each other, but not with true ground positions.")}</li>
+              <li>{t("Even with an RTK drone, survey a few targets with GNSS on a tripod and use them as checkpoints; it's the standard way to verify the map's accuracy.")}</li>
               <li>
                 {t("The field procedure is in the free UAS manual.")}{" "}
                 <a className="text-blue" href={MANUAL} target="_blank" rel="noreferrer">{t("UAS manual")}</a>
@@ -312,12 +312,14 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 function FileSlot({
   label,
   hint,
+  note,
   file,
   accept,
   onFile,
 }: {
   label: string;
   hint: string;
+  note?: string;
   file: File | null;
   accept: string;
   onFile: (file: File | null) => void;
@@ -327,6 +329,7 @@ function FileSlot({
       <div className="min-w-0">
         <div className="text-sm">{label}</div>
         <div className="truncate text-xs text-muted">{file ? file.name : hint}</div>
+        {note ? <div className="text-xs leading-snug text-muted">{note}</div> : null}
       </div>
       <label>
         <input

@@ -44,7 +44,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
   const scale = metresPerUnit(rgbInfo.crs.unit || "m");
   const grid = makeGrid(boundary.plots, input.params.res / scale, (input.params.search + 3) / scale);
   progress(28, "Reading the orthomosaic");
-  const rgbPlanes = (await sampleRaster(input.rgb, grid, [0, 1, 2], input.rgbOvr, true)) as Uint8Array[];
+  const rgbPlanes = (await sampleRaster(input.rgb, grid, [0, 1, 2], input.rgbOvr, true, { maskAlpha: true })) as Uint8Array[];
   const rgb: [Uint8Array, Uint8Array, Uint8Array] = [
     rgbPlanes[0],
     rgbPlanes[Math.min(1, rgbPlanes.length - 1)] ?? rgbPlanes[0],

@@ -126,12 +126,35 @@ function isNoData(value: number, nodata: number | null) {
   return value === nodata || (Math.abs(value - nodata) <= 1e-6 * Math.max(1, Math.abs(nodata)));
 }
 
+/** Associated (1) or unassociated (2) extra sample, or null when band 4 is not alpha. */
+function alphaBandIndex(image: GeoTIFFImage): number | null {
+  const samples = image.getSamplesPerPixel();
+  if (samples < 4) return null;
+  const photo = Number(image.fileDirectory.getValue("PhotometricInterpretation") ?? 0);
+  const extra = image.fileDirectory.getValue("ExtraSamples");
+  const values = extra == null ? [] : Array.from(extra as ArrayLike<number>, (item) => Number(item));
+  const colorCount = photo === 2 ? 3 : 1;
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] !== 1 && values[i] !== 2) continue;
+    const index = colorCount + i;
+    if (index < samples) return index;
+  }
+  return null;
+}
+
+function sourceAlpha(alpha: ArrayLike<number>, width: number, height: number, col: number, row: number) {
+  const c = Math.max(0, Math.min(width - 1, Math.round(col)));
+  const r = Math.max(0, Math.min(height - 1, Math.round(row)));
+  return alpha[r * width + c];
+}
+
 export async function sampleRaster(
   blob: Blob,
   grid: Grid,
   bands: number[],
   ovr?: Blob | null,
   asByte = false,
+  options?: { maskAlpha?: boolean },
 ): Promise<Array<Float32Array | Uint8Array>> {
   const main = await imagesOf(blob);
   const base = main[0];
@@ -140,6 +163,8 @@ export async function sampleRaster(
   const nodata = image.image.getGDALNoData();
   const sampleCount = image.image.getSamplesPerPixel();
   const useBands = bands.map((band) => Math.min(sampleCount - 1, Math.max(0, band)));
+  const alphaIndex = options?.maskAlpha ? alphaBandIndex(image.image) : null;
+  const readBands = alphaIndex == null ? useBands : [...useBands, alphaIndex];
   const planes = useBands.map(() => (asByte ? new Uint8Array(grid.width * grid.height) : new Float32Array(grid.width * grid.height)));
   const block = 64;
   for (let row0 = 0; row0 < grid.height; row0 += block) {
@@ -158,12 +183,13 @@ export async function sampleRaster(
     r1 = Math.min(image.height, Math.max(r0 + 1, r1));
     const raw = (await image.image.readRasters({
       window: [c0, r0, c1, r1],
-      samples: useBands,
+      samples: readBands,
       interleave: false,
     })) as unknown as ArrayLike<number>[];
     const rw = c1 - c0;
     const rh = r1 - r0;
     const arrays = useBands.map((_, index) => raw[index] ?? raw[0]);
+    const alpha = alphaIndex == null ? null : raw[useBands.length];
     for (let row = row0; row < row1; row++) {
       const y = grid.originY - (row + 0.5) * grid.res;
       const srcRow = (image.maxY - y) / image.resY - r0 - 0.5;
@@ -171,8 +197,9 @@ export async function sampleRaster(
         const x = grid.originX + (col + 0.5) * grid.res;
         const srcCol = (x - image.minX) / image.resX - c0 - 0.5;
         const dest = row * grid.width + col;
+        const masked = alpha != null && sourceAlpha(alpha, rw, rh, srcCol, srcRow) === 0;
         for (let band = 0; band < useBands.length; band++) {
-          const value = bilinear(arrays[band], rw, rh, srcCol, srcRow, nodata);
+          const value = masked ? null : bilinear(arrays[band], rw, rh, srcCol, srcRow, nodata);
           if (asByte) {
             const byte = value == null ? 0 : value <= 1.5 ? Math.round(value * 255) : Math.round(value);
             (planes[band] as Uint8Array)[dest] = Math.max(0, Math.min(255, byte));

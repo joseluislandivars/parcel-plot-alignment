@@ -28,14 +28,18 @@ Open http://127.0.0.1:3847. No API key is required. `npm test` runs the unit tes
 
 The orthomosaic, the DSM, and the DTM need to have been processed with ground control points surveyed with survey-grade RTK or PPK GNSS. The boundary and every raster have to share one projected CRS, in meters, and they have to cover the same ground. Parcel only corrects a small leftover shift. It does not georeference the flight.
 
+RGB GeoTIFF with red, green and blue as bands 1–3. An extra alpha band is ignored.
+
 Ground control, in short:
 
 - A phone GPS is typically off by 3–5 m or more. That is not enough for plant height or biomass.
 - Survey the GCPs with a GNSS receiver and RTK, on a tripod or bipod over the target center (for example an Emlid RS2+). That typically gets about 1–2 cm horizontal and 2–3 cm vertical.
 - One correction service is u-blox Thingstream PointPerfect Flex, which sends RTCM corrections over NTRIP/IP. That is only a suggestion.
-- If no GNSS receiver is available, keeping the GCPs in the same spots for every flight still helps the flights line up with each other for vegetation indices.
-- Even with an RTK drone, survey the GCPs with GNSS and a tripod. That is the only way to check the accuracy.
+- Without a GNSS receiver, keep the GCPs in the same spots and process every flight with the same GCP coordinate file; the dates will line up with each other, but not with true ground positions.
+- Even with an RTK drone, survey a few targets with GNSS on a tripod and use them as checkpoints; it's the standard way to verify the map's accuracy.
 - Checkpoints are GCPs that are kept out of the bundle adjustment and used only to measure the leftover error.
+- Bad GCP coordinates shift the map and can also stretch or tilt it, so true distances, areas and heights may be off by the same amount on every date.
+- Draw plot boundaries on these mosaics, not on Google Earth or other base maps.
 
 The field procedure is in the free manual: Landivar Scott, Jose Luis, and contributors. *Unmanned Aircraft Systems (UAS) Manual: A Guide to Collecting and Processing UAS Data for Agricultural Applications* (2nd ed.). Texas A&M AgriLife Research, 2026. [agrilifelearn.tamu.edu](https://agrilifelearn.tamu.edu/s/product/unmanned-aircraft-system-uas-manual/01t4x000005G3ZxAAK).
 
