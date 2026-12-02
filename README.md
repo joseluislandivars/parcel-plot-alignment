@@ -28,7 +28,11 @@ Open http://127.0.0.1:3847. No API key is required. `npm test` runs the unit tes
 
 The orthomosaic, the DSM, and the DTM need to have been processed with ground control points surveyed with survey-grade RTK or PPK GNSS. The boundary and every raster have to share one projected CRS, in meters, and they have to cover the same ground. Parcel only corrects a small leftover shift. It does not georeference the flight.
 
-RGB GeoTIFF with red, green and blue as bands 1–3. An extra alpha band is ignored.
+RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF. Other bands, including alpha, are ignored.
+
+Multispectral orthomosaics work too. Parcel needs the red, green and blue bands; NIR, red edge and alpha are ignored, and any band order is fine. Band roles are read from the band names. If the file has none, choose the three bands in the app. Radiometric calibration is not needed to align plots, but it is recommended if you will compare vegetation indices across dates.
+
+También funcionan los ortomosaicos multiespectrales. Parcel necesita las bandas roja, verde y azul; NIR, borde rojo y alfa se ignoran, y cualquier orden de bandas es válido. Los roles de las bandas se leen de sus nombres. Si el archivo no los tiene, elige las tres bandas en la app. La calibración radiométrica no es necesaria para alinear parcelas, pero se recomienda si vas a comparar índices de vegetación entre fechas.
 
 Ground control, in short:
 

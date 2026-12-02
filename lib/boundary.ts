@@ -39,7 +39,7 @@ function fromGeoJson(name: string, json: GeoJson): BoundaryFile {
   const looksDegrees = coords.every((value, index) => Math.abs(value) <= (index % 2 === 0 ? 180 : 90));
   const crs = epsg != null ? crsFromParts(epsg, null) : looksDegrees ? crsFromParts(4326, null) : crsFromParts(null, null);
   const plots = withIds(features);
-  plots.forEach(validatePlot);
+  plots.forEach((plot) => validatePlot(plot, crs.geographic ? 0 : undefined));
   assertUniqueIds(plots);
   return { plots, crs, name };
 }
@@ -115,10 +115,16 @@ async function fromShapefile(name: string, data: ArrayBuffer): Promise<BoundaryF
   const zip = await JSZip.loadAsync(data);
   const prjName = Object.keys(zip.files).find((file) => file.toLowerCase().endsWith(".prj"));
   const prj = prjName ? await zip.files[prjName].async("string") : null;
-  const geo = (await shp(data)) as GeoJson | GeoJson[];
+  // shpjs reprojects to lon/lat whenever it can read a .prj, but plots are fitted in the file's own CRS (read from the .prj below), so hand it the zip without one.
+  const bare = new JSZip();
+  for (const [file, entry] of Object.entries(zip.files)) {
+    if (!entry.dir && !file.toLowerCase().endsWith(".prj")) bare.file(file, await entry.async("uint8array"));
+  }
+  const geo = (await shp(await bare.generateAsync({ type: "arraybuffer" }))) as GeoJson | GeoJson[];
   const collection = Array.isArray(geo) ? { type: "FeatureCollection", features: geo.flatMap((item) => item.features ?? [item]) } : geo;
   const parsed = fromGeoJson(name, collection);
-  const crs = prj ? crsFromParts(epsgFromWkt(prj), prj) : parsed.crs;
+  const bareEpsg = prj?.trim().match(/^EPSG:(\d+)$/i);
+  const crs = prj ? (bareEpsg ? crsFromParts(Number(bareEpsg[1]), null) : crsFromParts(epsgFromWkt(prj), prj)) : parsed.crs;
   return { ...parsed, crs };
 }
 
@@ -163,7 +169,7 @@ async function fromGpkg(name: string, data: ArrayBuffer): Promise<BoundaryFile> 
     });
     if (!features.length) throw new ParcelError("No polygon was found in this file.");
     const plots = withIds(features);
-    plots.forEach(validatePlot);
+    plots.forEach((plot) => validatePlot(plot, crs.geographic ? 0 : undefined));
     assertUniqueIds(plots);
     return { plots, crs, name };
   } finally {

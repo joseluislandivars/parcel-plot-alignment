@@ -15,8 +15,14 @@ export type Crs = {
 export function epsgFromWkt(wkt: string | null | undefined) {
   if (!wkt) return null;
   const matches = [...wkt.matchAll(/AUTHORITY\s*\[\s*"EPSG"\s*,\s*"(\d+)"\s*\]/gi)];
-  if (!matches.length) return null;
-  return Number(matches[matches.length - 1][1]);
+  if (matches.length) return Number(matches[matches.length - 1][1]);
+  // ESRI-style .prj files (ArcGIS, QGIS exports) carry no AUTHORITY, only the name, e.g. "WGS_1984_UTM_Zone_15N".
+  const utm = wkt.match(/PROJCS\s*\[\s*"(WGS[_ ]?(?:19)?84|NAD[_ ]?(?:19)?83)[_ /]*(?:\(?\w+\)?[_ /]*)?UTM[_ ]*Zone[_ ]*(\d{1,2})([NS])?/i);
+  if (!utm) return null;
+  const zone = Number(utm[2]);
+  if (zone < 1 || zone > 60) return null;
+  if (/NAD/i.test(utm[1])) return utm[3]?.toUpperCase() === "S" || zone > 23 ? null : 26900 + zone;
+  return (utm[3]?.toUpperCase() === "S" ? 32700 : 32600) + zone;
 }
 
 export function epsgToProj4(epsg: number | null): string | null {

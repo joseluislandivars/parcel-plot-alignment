@@ -111,7 +111,8 @@ function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: numbe
   return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
 }
 
-export function validatePlot(plot: Plot) {
+/** minArea is in squared CRS units; lon/lat passes 0, where a real plot is far below 1e-8 square degrees. */
+export function validatePlot(plot: Plot, minArea = 1e-8) {
   if (!plot.rings.length) throw new ParcelError("A plot has invalid geometry.");
   for (const ring of plot.rings) {
     if (ring.length < 4) throw new ParcelError("A plot has invalid geometry.");
@@ -137,7 +138,8 @@ export function validatePlot(plot: Plot) {
       }
     }
   }
-  if (Math.abs(ringArea(plot.rings[0])) < 1e-8) throw new ParcelError("A plot has zero area.");
+  const area = Math.abs(ringArea(plot.rings[0]));
+  if (area === 0 || area < minArea) throw new ParcelError("A plot has zero area.");
 }
 
 export function assertUniqueIds(plots: Plot[]) {
