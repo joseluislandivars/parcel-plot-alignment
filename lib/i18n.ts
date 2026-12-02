@@ -1,0 +1,151 @@
+export type Locale = "en" | "es";
+
+const STORAGE_KEY = "parcel-locale";
+let locale: Locale | null = null;
+const listeners = new Set<() => void>();
+
+export function getLocale(): Locale {
+  if (locale) return locale;
+  if (typeof window === "undefined") return "en";
+  locale = window.localStorage.getItem(STORAGE_KEY) === "es" ? "es" : "en";
+  return locale;
+}
+
+export function setLocale(next: Locale) {
+  locale = next;
+  if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, next);
+  for (const listener of listeners) listener();
+}
+
+export function subscribeLocale(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** English source text to Latin American Spanish. Product names stay as written. */
+export const ES: Record<string, string> = {
+  Language: "Idioma",
+  Parcel: "Parcel",
+  "Re-center plot boundaries on the orthomosaic.": "Vuelve a centrar los límites de las parcelas sobre el ortomosaico.",
+  "Files stay in this browser.": "Los archivos se quedan en este navegador.",
+  Boundary: "Límites",
+  "Zipped shapefile, GeoPackage, or GeoJSON.": "Shapefile comprimido, GeoPackage o GeoJSON.",
+  Orthomosaic: "Ortomosaico",
+  "GeoTIFF. An external .ovr is optional.": "GeoTIFF. Un .ovr externo es opcional.",
+  "Orthomosaic overview": "Vista general del ortomosaico",
+  DSM: "MDS",
+  "DSM overview": "Vista general del MDS",
+  "DTM, optional": "MDT, opcional",
+  "DTM overview": "Vista general del MDT",
+  Optional: "Opcional",
+  "Survey GCPs with RTK GNSS on a tripod. A phone GPS is typically off by meters.": "Mide los GCP con GNSS RTK en un trípode. El GPS de un teléfono suele desviarse metros.",
+  "UAS manual": "Manual de UAS",
+  Details: "Detalles",
+  "Ground control": "Control terrestre",
+  "A phone GPS is typically off by 3–5 m or more. That is not enough for plant height or biomass.": "El GPS de un teléfono suele desviarse 3–5 m o más. No alcanza para altura de planta ni biomasa.",
+  "Survey GCPs with a GNSS receiver and RTK, on a tripod over the target center (for example an Emlid RS2+). That typically gets about 1–2 cm horizontal and 2–3 cm vertical.": "Mide los GCP con un receptor GNSS y RTK, en un trípode sobre el centro del blanco (por ejemplo un Emlid RS2+). Suele lograr unos 1–2 cm en horizontal y 2–3 cm en vertical.",
+  "One correction service is u-blox Thingstream PointPerfect Flex, which sends RTCM over NTRIP/IP. That is only a suggestion.": "Un servicio de corrección es u-blox Thingstream PointPerfect Flex, que envía RTCM por NTRIP/IP. Es solo una sugerencia.",
+  "If no GNSS receiver is available, keeping GCPs in the same spots each flight still helps the flights line up for vegetation indices.": "Si no hay un receptor GNSS, dejar los GCP en los mismos puntos en cada vuelo igual ayuda a que los vuelos coincidan para índices de vegetación.",
+  "Even with an RTK drone, survey the GCPs with GNSS and a tripod. That is the only way to check the accuracy.": "Aunque el dron tenga RTK, mide los GCP con GNSS y trípode. Es la única forma de comprobar la exactitud.",
+  "The field procedure is in the free UAS manual.": "El procedimiento de campo está en el manual de UAS gratuito.",
+  Close: "Cerrar",
+  Parameters: "Parámetros",
+  "Resolution (m)": "Resolución (m)",
+  "Search (m)": "Búsqueda (m)",
+  "Ring (m)": "Anillo (m)",
+  "Expand (m)": "Expansión (m)",
+  "Edge window (m)": "Ventana del borde (m)",
+  "Width tolerance": "Tolerancia de ancho",
+  "Minimum contrast": "Contraste mínimo",
+  "Clamp along (m)": "Tope a lo largo (m)",
+  "Clamp across (m)": "Tope a lo ancho (m)",
+  "Neighbor tolerance (m)": "Tolerancia entre vecinos (m)",
+  "Rows, optional": "Hileras, opcional",
+  "1-4, 8": "1-4, 8",
+  Run: "Ejecutar",
+  Running: "Ejecutando",
+  "Choose a boundary, an orthomosaic, and a DSM.": "Elige límites, un ortomosaico y un MDS.",
+  Original: "Original",
+  "Re-centered": "Recentado",
+  Flagged: "Con aviso",
+  Downloads: "Descargas",
+  GeoJSON: "GeoJSON",
+  Shapefile: "Shapefile",
+  GeoPackage: "GeoPackage",
+  CSV: "CSV",
+  Summary: "Resumen",
+  Plots: "Parcelas",
+  "Shift {m} m": "Desplazamiento {m} m",
+  "Zoom in": "Acercar",
+  "Zoom out": "Alejar",
+  "Map style": "Estilo del mapa",
+  Satellite: "Satélite",
+  None: "Ninguno",
+  "The orthomosaic ground sample distance is {gsd} m. It is typically 0.03 m or finer.": "La distancia de muestreo del ortomosaico es {gsd} m. Suele ser 0,03 m o más fina.",
+  "The DSM ground sample distance is {gsd} m. It is typically 0.10 m or finer.": "La distancia de muestreo del MDS es {gsd} m. Suele ser 0,10 m o más fina.",
+  "Horizontal units are feet. Distances here are typically meters, and the shifts are written in the file units.": "Las unidades horizontales son pies. Aquí las distancias suelen ser metros, y los desplazamientos se escriben en las unidades del archivo.",
+  "The DSM has no vertical datum. Heights are typically meters from the GNSS survey.": "El MDS no tiene datum vertical. Las alturas suelen ser metros del levantamiento GNSS.",
+  "The datum looks like NAD27. A current GNSS datum such as WGS84, NAD83, or ITRF is typical.": "El datum parece NAD27. Lo típico es un datum GNSS actual, como WGS84, NAD83 o ITRF.",
+  "Heights between the plots are high (median {h} m). Alleys are typically near zero, so the canopy height can be biased.": "Las alturas entre parcelas son altas (mediana {h} m). Los callejones suelen estar cerca de cero, así que la altura del dosel puede quedar sesgada.",
+  "The median shift is {m} m. A leftover shift is typically under 0.3 m. Check the ground control.": "El desplazamiento mediano es {m} m. Un desplazamiento residual suele ser menor de 0,3 m. Revisa el control terrestre.",
+  "{n} of {total} plots were clamped. Clamps are typically rare.": "{n} de {total} parcelas quedaron en el tope. Los topes suelen ser pocos.",
+  "DSM − DTM, phase correlation and a plane": "MDS − MDT, correlación de fase y un plano",
+  "DSM − rolling 5th percentile": "MDS − percentil 5 móvil",
+  "Median shift {m} m": "Desplazamiento mediano {m} m",
+  "95th {p} m": "Percentil 95 {p} m",
+  "Max {m} m": "Máximo {m} m",
+  "Opening the files": "Abriendo los archivos",
+  "Checking the layers": "Revisando las capas",
+  "Reading the orthomosaic": "Leyendo el ortomosaico",
+  "Reading the DSM": "Leyendo el MDS",
+  "Reading the DTM": "Leyendo el MDT",
+  "Building canopy height": "Calculando la altura del dosel",
+  "Building the plant feature": "Calculando el rasgo de vegetación",
+  "Fitting each row": "Ajustando cada hilera",
+  "Fitting plot edges": "Ajustando los bordes",
+  Done: "Listo",
+  "The boundary has no coordinate system.": "Los límites no tienen sistema de coordenadas.",
+  "The orthomosaic has no coordinate system.": "El ortomosaico no tiene sistema de coordenadas.",
+  "The DSM has no coordinate system.": "El MDS no tiene sistema de coordenadas.",
+  "The DTM has no coordinate system.": "El MDT no tiene sistema de coordenadas.",
+  "These coordinates are in degrees. Use a projected CRS in meters.": "Estas coordenadas están en grados. Usa un CRS proyectado en metros.",
+  "The boundary and the rasters use different coordinate systems.": "Los límites y los rásteres usan sistemas de coordenadas distintos.",
+  "The orthomosaic and the DSM use different coordinate systems.": "El ortomosaico y el MDS usan sistemas de coordenadas distintos.",
+  "The DTM coordinate system does not match the DSM.": "El sistema de coordenadas del MDT no coincide con el MDS.",
+  "{n} plots sit outside the orthomosaic.": "{n} parcelas quedan fuera del ortomosaico.",
+  "{n} plots sit outside the DSM.": "{n} parcelas quedan fuera del MDS.",
+  "{n} plots sit outside the DTM.": "{n} parcelas quedan fuera del MDT.",
+  "The row list is too long.": "La lista de hileras es demasiado larga.",
+  "Rows should look like 1-4, 8.": "Las hileras deben verse como 1-4, 8.",
+  "None of those rows are in this boundary.": "Esas hileras no están en estos límites.",
+  "Resolution has to be greater than zero.": "La resolución tiene que ser mayor que cero.",
+  "The plots do not cover any ground.": "Las parcelas no cubren terreno.",
+  "The working grid is too large. Use a coarser resolution or a smaller area.": "La cuadrícula de trabajo es demasiado grande. Usa una resolución más gruesa o un área menor.",
+  "Use a zipped shapefile, a GeoPackage, or a GeoJSON file.": "Usa un shapefile comprimido, un GeoPackage o un GeoJSON.",
+  "No polygon was found in this file.": "No se encontró un polígono en este archivo.",
+  "A plot is missing an id.": "A una parcela le falta el id.",
+  "A plot has invalid geometry.": "Una parcela tiene geometría inválida.",
+  "A plot ring is not closed.": "Un anillo de parcela no está cerrado.",
+  "A plot ring crosses itself.": "Un anillo de parcela se cruza.",
+  "A plot has zero area.": "Una parcela tiene área cero.",
+  "Two plots share the same id.": "Dos parcelas comparten el mismo id.",
+  "The run failed.": "La ejecución falló.",
+  "This coordinate system cannot be shown on the map. Downloads keep the original coordinates.": "Este sistema de coordenadas no se puede mostrar en el mapa. Las descargas conservan las coordenadas originales.",
+  ok: "ok",
+  "low-contrast": "poco contraste",
+  width: "ancho",
+  "clamp-u": "tope a lo largo",
+  "clamp-v": "tope a lo ancho",
+  neighbor: "vecino",
+  weak: "débil",
+  skipped: "omitida",
+};
+
+export function translate(localeId: Locale, text: string) {
+  if (localeId === "es") return ES[text] ?? text;
+  return text;
+}
+
+export function fill(localeId: Locale, template: string, values: Record<string, string | number>) {
+  return translate(localeId, template).replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? ""));
+}

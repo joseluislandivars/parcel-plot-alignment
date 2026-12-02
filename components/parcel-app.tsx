@@ -1,0 +1,436 @@
+"use client";
+
+import { Layers, Minus, Plus } from "lucide-react";
+import proj4 from "proj4";
+import { useMemo, useRef, useState } from "react";
+import { toast, Toaster } from "sonner";
+import { LanguageToggle, useDocumentLanguage, useFill, useT } from "@/components/locale";
+import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
+import { Button } from "@/components/ui/button";
+import { parseBoundary } from "@/lib/boundary";
+import { cn } from "@/lib/cn";
+import type { Crs } from "@/lib/crs";
+import { csvText, geopackageBlob, geojsonText, shapefileZip, summaryText } from "@/lib/export";
+import type { RunResult } from "@/lib/pipeline";
+import { DEFAULT_PARAMS, type Params, type Plot, type WarningCode } from "@/lib/types";
+
+const MANUAL = "https://agrilifelearn.tamu.edu/s/product/unmanned-aircraft-system-uas-manual/01t4x000005G3ZxAAK";
+
+const PARAM_FIELDS: { key: keyof Params; label: string; step: string }[] = [
+  { key: "res", label: "Resolution (m)", step: "0.005" },
+  { key: "search", label: "Search (m)", step: "0.1" },
+  { key: "ring", label: "Ring (m)", step: "0.05" },
+  { key: "expand", label: "Expand (m)", step: "0.05" },
+  { key: "edgeWin", label: "Edge window (m)", step: "0.05" },
+  { key: "widthTol", label: "Width tolerance", step: "0.05" },
+  { key: "minContrast", label: "Minimum contrast", step: "0.1" },
+  { key: "clampU", label: "Clamp along (m)", step: "0.05" },
+  { key: "clampV", label: "Clamp across (m)", step: "0.05" },
+  { key: "nbTol", label: "Neighbor tolerance (m)", step: "0.05" },
+];
+
+export function ParcelApp() {
+  const t = useT();
+  const fillText = useFill();
+  useDocumentLanguage();
+  const [boundaryFile, setBoundaryFile] = useState<File | null>(null);
+  const [rgbFile, setRgbFile] = useState<File | null>(null);
+  const [rgbOvr, setRgbOvr] = useState<File | null>(null);
+  const [dsmFile, setDsmFile] = useState<File | null>(null);
+  const [dsmOvr, setDsmOvr] = useState<File | null>(null);
+  const [dtmFile, setDtmFile] = useState<File | null>(null);
+  const [dtmOvr, setDtmOvr] = useState<File | null>(null);
+  const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
+  const [result, setResult] = useState<RunResult | null>(null);
+  const [parsed, setParsed] = useState<{ plots: Plot[]; crs: Crs } | null>(null);
+  const [basemap, setBasemap] = useState<"satellite" | "none">("satellite");
+  const [zoom, setZoom] = useState<{ dir: 1 | -1; n: number } | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const workerRef = useRef<Worker | null>(null);
+
+  async function chooseBoundary(file: File | null) {
+    setBoundaryFile(file);
+    setResult(null);
+    if (!file) {
+      setParsed(null);
+      return;
+    }
+    try {
+      setParsed(await parseBoundary(file.name, await file.arrayBuffer()).then((boundary) => ({ plots: boundary.plots, crs: boundary.crs })));
+    } catch (error) {
+      setParsed(null);
+      toast.error(t(error instanceof Error ? error.message : "The run failed."));
+    }
+  }
+
+  const original = useMemo(() => toFeatures(parsed?.plots ?? null, parsed?.crs ?? null, null), [parsed]);
+  const shifted = useMemo(() => {
+    if (!result) return null;
+    const moved = result.boundary.plots.map((plot) => {
+      const shift = result.shifts.find((item) => item.id === plot.id);
+      if (!shift) return plot;
+      return {
+        ...plot,
+        rings: plot.rings.map((ring) => ring.map(([x, y]) => [x + shift.dx, y + shift.dy])),
+      };
+    });
+    return toFeatures(moved, result.boundary.crs, result.shifts);
+  }, [result]);
+
+  const image = useMemo(() => previewImage(result), [result]);
+
+  async function run() {
+    if (!boundaryFile || !rgbFile || !dsmFile) {
+      toast.error(t("Choose a boundary, an orthomosaic, and a DSM."));
+      return;
+    }
+    workerRef.current?.terminate();
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("../workers/recenter.worker.ts", import.meta.url));
+    } catch (error) {
+      console.error(error);
+      toast.error(t(error instanceof Error ? error.message : "The run failed."));
+      return;
+    }
+    workerRef.current = worker;
+    setRunning(true);
+    setProgress({ pct: 2, label: "Opening the files" });
+    setResult(null);
+    worker.onmessage = (event: MessageEvent<{ type: string; pct?: number; label?: string; message?: string; result?: RunResult }>) => {
+      if (event.data.type === "progress" && event.data.label) {
+        setProgress({ pct: event.data.pct ?? 0, label: event.data.label });
+      } else if (event.data.type === "result" && event.data.result) {
+        setResult(event.data.result);
+        setRunning(false);
+        setProgress(null);
+        worker.terminate();
+      } else if (event.data.type === "error") {
+        toast.error(t(event.data.message || "The run failed."));
+        setRunning(false);
+        setProgress(null);
+        worker.terminate();
+      }
+    };
+    worker.onerror = () => {
+      toast.error(t("The run failed."));
+      setRunning(false);
+      setProgress(null);
+    };
+    worker.postMessage({
+      boundaryName: boundaryFile.name,
+      boundary: await boundaryFile.arrayBuffer(),
+      rgb: rgbFile,
+      rgbOvr,
+      dsm: dsmFile,
+      dsmOvr,
+      dtm: dtmFile,
+      dtmOvr,
+      params,
+    });
+  }
+
+  async function download(kind: "geojson" | "shp" | "gpkg" | "csv" | "summary") {
+    if (!result) return;
+    const { plots, crs } = result.boundary;
+    if (kind === "geojson") saveText("plots_recentered.geojson", geojsonText(plots, result.shifts, crs));
+    if (kind === "csv") saveText("plots_recentered.csv", csvText(result.shifts));
+    if (kind === "summary") saveText("parcel_summary.txt", summaryText(result.shifts, result.method));
+    if (kind === "shp") saveBlob("plots_recentered.zip", await shapefileZip(plots, result.shifts, crs));
+    if (kind === "gpkg") saveBlob("plots_recentered.gpkg", await geopackageBlob(plots, result.shifts, crs));
+  }
+
+  return (
+    <main className="relative h-dvh">
+      <Toaster theme="light" position="top-center" />
+      <MapCanvas basemap={basemap} original={original} shifted={shifted} image={image} zoom={zoom} />
+      <div className="map-chrome">
+        <div className="glass pointer-events-auto flex items-center gap-3 rounded-2xl px-3 py-2">
+          <div className="min-w-0">
+            <div className="text-[15px] font-semibold tracking-tight">Parcel</div>
+            <div className="text-xs text-muted">{t("Re-center plot boundaries on the orthomosaic.")}</div>
+          </div>
+          <LanguageToggle />
+        </div>
+        <div className="pointer-events-auto flex gap-2">
+          <div className="glass flex h-10 overflow-hidden rounded-2xl">
+            <IconButton label={t("Zoom in")} onClick={() => setZoom((item) => ({ dir: 1, n: (item?.n ?? 0) + 1 }))}>
+              <Plus className="h-4 w-4" />
+            </IconButton>
+            <IconButton label={t("Zoom out")} onClick={() => setZoom((item) => ({ dir: -1, n: (item?.n ?? 0) + 1 }))}>
+              <Minus className="h-4 w-4" />
+            </IconButton>
+          </div>
+          <div className="glass flex h-10 overflow-hidden rounded-2xl">
+            <IconButton label={t("Map style")} onClick={() => setBasemap((item) => (item === "satellite" ? "none" : "satellite"))}>
+              <Layers className="h-4 w-4" />
+            </IconButton>
+          </div>
+        </div>
+      </div>
+      <div className="sheet-frame">
+        <section className="results-sheet glass flex flex-col rounded-3xl">
+          <div className="flex items-center justify-between px-4 pt-4">
+            <h1 className="text-lg font-semibold tracking-tight">Parcel</h1>
+            <span className="text-xs text-muted">{t("Files stay in this browser.")}</span>
+          </div>
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFile={(file) => void chooseBoundary(file)} />
+            <FileSlot label={t("Orthomosaic")} hint={t("GeoTIFF. An external .ovr is optional.")} file={rgbFile} accept=".tif,.tiff" onFile={setRgbFile} />
+            <FileSlot label={t("Orthomosaic overview")} hint={t("Optional")} file={rgbOvr} accept=".ovr,.tif,.tiff" onFile={setRgbOvr} />
+            <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
+            <FileSlot label={t("DSM overview")} hint={t("Optional")} file={dsmOvr} accept=".ovr,.tif,.tiff" onFile={setDsmOvr} />
+            <FileSlot label={t("DTM, optional")} hint="GeoTIFF" file={dtmFile} accept=".tif,.tiff" onFile={setDtmFile} />
+            <FileSlot label={t("DTM overview")} hint={t("Optional")} file={dtmOvr} accept=".ovr,.tif,.tiff" onFile={setDtmOvr} />
+            <p className="text-[13px] leading-snug text-muted">
+              {t("Survey GCPs with RTK GNSS on a tripod. A phone GPS is typically off by meters.")}{" "}
+              <a className="text-blue" href={MANUAL} target="_blank" rel="noreferrer">
+                {t("UAS manual")}
+              </a>
+              {" · "}
+              <button type="button" className="text-blue" onClick={() => setDetailsOpen(true)}>
+                {t("Details")}
+              </button>
+            </p>
+          </div>
+          <div className="border-t border-black/5 px-4 py-3">
+            <h2 className="mb-2 text-sm font-medium">{t("Parameters")}</h2>
+            <div className="grid grid-cols-2 gap-2">
+              {PARAM_FIELDS.map((field) => (
+                <label key={field.key} className="field">
+                  <span>{t(field.label)}</span>
+                  <input
+                    type="number"
+                    step={field.step}
+                    value={params[field.key]}
+                    onChange={(event) => setParams((current) => ({ ...current, [field.key]: Number(event.target.value) }))}
+                  />
+                </label>
+              ))}
+              <label className="field col-span-2">
+                <span>{t("Rows, optional")}</span>
+                <input
+                  type="text"
+                  placeholder={t("1-4, 8")}
+                  value={params.rows}
+                  onChange={(event) => setParams((current) => ({ ...current, rows: event.target.value }))}
+                />
+              </label>
+            </div>
+            <Button className="mt-3 w-full" variant="primary" disabled={running} onClick={() => void run()}>
+              {running ? t("Running") : t("Run")}
+            </Button>
+            {progress ? (
+              <div className="mt-3">
+                <div className="mb-1 flex justify-between text-xs text-muted">
+                  <span>{t(progress.label)}</span>
+                  <span>{Math.round(progress.pct)}%</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-black/10">
+                  <div className="h-full bg-blue" style={{ width: `${progress.pct}%` }} />
+                </div>
+              </div>
+            ) : null}
+          </div>
+          {result ? (
+            <div className="border-t border-black/5 px-4 py-3">
+              <h2 className="text-sm font-medium">{t("Summary")}</h2>
+              <p className="mt-1 text-sm">{t(result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
+              <p className="text-sm text-muted">
+                {fillText("Median shift {m} m", { m: num(medianShift(result)) })}
+                {" · "}
+                {fillText("95th {p} m", { p: num(quantileShift(result, 0.95)) })}
+                {" · "}
+                {fillText("Max {m} m", { m: num(maxShift(result)) })}
+              </p>
+              <ul className="mt-2 flex flex-col gap-1 text-[13px] text-muted">
+                {result.warnings.map((warning, index) => (
+                  <li key={index}>{warningLine(warning, fillText)}</li>
+                ))}
+              </ul>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => void download("shp")}>{t("Shapefile")}</Button>
+                <Button size="sm" onClick={() => void download("gpkg")}>{t("GeoPackage")}</Button>
+                <Button size="sm" onClick={() => void download("geojson")}>{t("GeoJSON")}</Button>
+                <Button size="sm" onClick={() => void download("csv")}>{t("CSV")}</Button>
+                <Button size="sm" onClick={() => void download("summary")}>{t("Summary")}</Button>
+              </div>
+              <h2 className="mb-1 mt-4 text-sm font-medium">{t("Plots")}</h2>
+              <ul className="max-h-40 overflow-auto text-sm">
+                {result.shifts.slice(0, 40).map((shift) => (
+                  <li key={shift.id} className="flex justify-between gap-3 border-t border-black/5 py-1">
+                    <span>{shift.id}</span>
+                    <span className={cn("text-muted", shift.flag !== "ok" && "text-[#b45309]")}>
+                      {shift.shiftM.toFixed(2)} m · {t(shift.flag.split(",")[0] || "ok")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+      </div>
+      {detailsOpen ? (
+        <div className="absolute inset-0 z-40 grid place-items-center bg-black/20 p-4" onClick={() => setDetailsOpen(false)}>
+          <div className="glass max-w-md rounded-3xl p-5" onClick={(event) => event.stopPropagation()} role="dialog" aria-labelledby="gcp-title">
+            <h2 id="gcp-title" className="text-base font-semibold">{t("Ground control")}</h2>
+            <ul className="mt-2 flex list-disc flex-col gap-2 pl-4 text-sm leading-snug">
+              <li>{t("A phone GPS is typically off by 3–5 m or more. That is not enough for plant height or biomass.")}</li>
+              <li>{t("Survey GCPs with a GNSS receiver and RTK, on a tripod over the target center (for example an Emlid RS2+). That typically gets about 1–2 cm horizontal and 2–3 cm vertical.")}</li>
+              <li>{t("One correction service is u-blox Thingstream PointPerfect Flex, which sends RTCM over NTRIP/IP. That is only a suggestion.")}</li>
+              <li>{t("If no GNSS receiver is available, keeping GCPs in the same spots each flight still helps the flights line up for vegetation indices.")}</li>
+              <li>{t("Even with an RTK drone, survey the GCPs with GNSS and a tripod. That is the only way to check the accuracy.")}</li>
+              <li>
+                {t("The field procedure is in the free UAS manual.")}{" "}
+                <a className="text-blue" href={MANUAL} target="_blank" rel="noreferrer">{t("UAS manual")}</a>
+              </li>
+            </ul>
+            <Button className="mt-4" onClick={() => setDetailsOpen(false)}>{t("Close")}</Button>
+          </div>
+        </div>
+      ) : null}
+      <div className="pointer-events-none absolute bottom-14 left-14 z-20 hidden items-center gap-3 rounded-full bg-white/90 px-3 py-1.5 text-xs text-ink shadow md:flex">
+        <span>{t("Original")}</span>
+        <span className="h-0 w-6 border-t border-dashed border-ink" />
+        <span className="text-blue">{t("Re-centered")}</span>
+        <span className="h-0.5 w-6 bg-blue" />
+      </div>
+    </main>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick} className="grid h-10 w-10 place-items-center text-ink hover:bg-black/5">
+      {children}
+    </button>
+  );
+}
+
+function FileSlot({
+  label,
+  hint,
+  file,
+  accept,
+  onFile,
+}: {
+  label: string;
+  hint: string;
+  file: File | null;
+  accept: string;
+  onFile: (file: File | null) => void;
+}) {
+  return (
+    <div className="file-row">
+      <div className="min-w-0">
+        <div className="text-sm">{label}</div>
+        <div className="truncate text-xs text-muted">{file ? file.name : hint}</div>
+      </div>
+      <label>
+        <input
+          className="sr-only"
+          type="file"
+          accept={accept}
+          onChange={(event) => onFile(event.target.files?.[0] ?? null)}
+        />
+        <span className="inline-flex h-8 items-center rounded-full bg-black/5 px-3 text-[13px]">{file ? file.name.slice(0, 18) : "…"}</span>
+      </label>
+    </div>
+  );
+}
+
+function toFeatures(plots: Plot[] | null, crs: Crs | null, shifts: RunResult["shifts"] | null): GeoJSON.FeatureCollection | null {
+  if (!plots || !crs?.proj4) return null;
+  try {
+    return {
+      type: "FeatureCollection",
+      features: plots.map((plot) => {
+        const shift = shifts?.find((item) => item.id === plot.id);
+        return {
+          type: "Feature",
+          properties: { id: plot.id, ok: !shift || shift.flag === "ok" ? 1 : 0 },
+          geometry: {
+            type: "Polygon",
+            coordinates: plot.rings.map((ring) => ring.map(([x, y]) => proj4(crs.proj4 as string, "WGS84", [x, y]))),
+          },
+        };
+      }),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function previewImage(result: RunResult | null): MapImage | null {
+  if (!result?.boundary.crs.proj4) return null;
+  const { grid, preview } = result;
+  const canvas = document.createElement("canvas");
+  canvas.width = preview.width;
+  canvas.height = preview.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const image = ctx.createImageData(preview.width, preview.height);
+  for (let i = 0, j = 0; i < preview.rgb.length; i += 3, j += 4) {
+    image.data[j] = preview.rgb[i];
+    image.data[j + 1] = preview.rgb[i + 1];
+    image.data[j + 2] = preview.rgb[i + 2];
+    image.data[j + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  const project = (x: number, y: number) => proj4(result.boundary.crs.proj4 as string, "WGS84", [x, y]) as [number, number];
+  const west = grid.originX;
+  const east = grid.originX + grid.width * grid.res;
+  const north = grid.originY;
+  const south = grid.originY - grid.height * grid.res;
+  return {
+    url: canvas.toDataURL("image/jpeg", 0.82),
+    coordinates: [project(west, north), project(east, north), project(east, south), project(west, south)],
+  };
+}
+
+function warningLine(warning: WarningCode, fillText: (template: string, values: Record<string, string | number>) => string) {
+  if (warning.code === "gsd-ortho") return fillText("The orthomosaic ground sample distance is {gsd} m. It is typically 0.03 m or finer.", { gsd: warning.gsd.toFixed(3) });
+  if (warning.code === "gsd-dsm") return fillText("The DSM ground sample distance is {gsd} m. It is typically 0.10 m or finer.", { gsd: warning.gsd.toFixed(3) });
+  if (warning.code === "units") return fillText("Horizontal units are feet. Distances here are typically meters, and the shifts are written in the file units.", {});
+  if (warning.code === "no-vertical") return fillText("The DSM has no vertical datum. Heights are typically meters from the GNSS survey.", {});
+  if (warning.code === "datum-old") return fillText("The datum looks like NAD27. A current GNSS datum such as WGS84, NAD83, or ITRF is typical.", {});
+  if (warning.code === "alley") return fillText("Heights between the plots are high (median {h} m). Alleys are typically near zero, so the canopy height can be biased.", { h: warning.h.toFixed(2) });
+  if (warning.code === "shift") return fillText("The median shift is {m} m. A leftover shift is typically under 0.3 m. Check the ground control.", { m: warning.m.toFixed(2) });
+  return fillText("{n} of {total} plots were clamped. Clamps are typically rare.", { n: warning.n, total: warning.total });
+}
+
+function medianShift(result: RunResult) {
+  return quantileShift(result, 0.5);
+}
+
+function maxShift(result: RunResult) {
+  return Math.max(0, ...result.shifts.map((shift) => shift.shiftM));
+}
+
+function quantileShift(result: RunResult, q: number) {
+  const values = result.shifts.filter((shift) => shift.flag !== "skipped").map((shift) => shift.shiftM).sort((a, b) => a - b);
+  if (!values.length) return 0;
+  const index = (values.length - 1) * q;
+  const lo = Math.floor(index);
+  const hi = Math.ceil(index);
+  return values[lo] * (1 - (index - lo)) + values[hi] * (index - lo);
+}
+
+function num(value: number) {
+  return Number.isFinite(value) ? value.toFixed(2) : "0";
+}
+
+function saveText(name: string, text: string) {
+  saveBlob(name, new Blob([text], { type: "text/plain" }));
+}
+
+function saveBlob(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}

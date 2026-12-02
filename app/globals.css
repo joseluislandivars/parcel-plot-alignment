@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-geist-sans), "Segoe UI", sans-serif;
+  --color-ink: #1d1d1f;
+  --color-muted: #6e6e73;
+  --color-blue: #0071e3;
+  --color-line: #e6e6eb;
+}
+
+html,
+body {
+  height: 100%;
+  background: #d5d8dc;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 1px solid rgba(60, 60, 67, 0.45);
+  outline-offset: 2px;
+}
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --sheet-gap: max(0.75rem, var(--safe-bottom));
+}
+
+.glass {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: saturate(180%) blur(22px);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.08),
+    0 12px 40px rgba(0, 0, 0, 0.16);
+}
+
+.map-root {
+  background: #e6e4df;
+}
+
+.map-root .maplibregl-ctrl-attrib {
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.map-chrome {
+  position: absolute;
+  z-index: 30;
+  top: max(0.75rem, var(--safe-top));
+  left: max(0.75rem, var(--safe-left));
+  display: flex;
+  width: min(400px, calc(100vw - 1.5rem - var(--safe-left) - var(--safe-right)));
+  flex-direction: column;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.sheet-frame {
+  position: absolute;
+  z-index: 30;
+  right: max(0.75rem, var(--safe-right));
+  bottom: var(--sheet-gap);
+  left: max(0.75rem, var(--safe-left));
+}
+
+.results-sheet {
+  height: min(62dvh, 560px);
+  width: 100%;
+  overflow: auto;
+}
+
+@media (min-width: 768px) {
+  .sheet-frame {
+    top: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    left: auto;
+  }
+
+  .results-sheet {
+    height: 100%;
+    width: 472px;
+  }
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.field span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.field input[type="number"],
+.field input[type="text"] {
+  height: 36px;
+  width: 100%;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 10px;
+  background: white;
+  padding: 0 0.6rem;
+  color: var(--color-ink);
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 44px;
+}
+
+.file-row button {
+  height: 32px;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.05);
+  padding: 0 0.75rem;
+  color: var(--color-ink);
+  font-size: 13px;
+}
