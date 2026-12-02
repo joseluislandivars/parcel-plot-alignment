@@ -1,5 +1,7 @@
 # Parcel
 
+[parcel-plot-alignment](https://github.com/joseluislandivars/parcel-plot-alignment)
+
 Parcel re-centers UAV field-plot boundaries on an orthomosaic. The map is the main view. Drop in a boundary and the rasters, run the fit, and download the moved polygons. The shapes do not change. Each plot is only translated.
 
 The fit runs in the browser. The files are not uploaded.
