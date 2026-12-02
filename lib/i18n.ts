@@ -139,6 +139,12 @@ export const ES: Record<string, string> = {
   neighbor: "vecino",
   weak: "débil",
   skipped: "omitida",
+  u_weak: "débil a lo largo",
+  v_weak: "débil a lo ancho",
+  u_clamped: "tope a lo largo",
+  v_clamped: "tope a lo ancho",
+  u_nb_outlier: "vecino a lo largo",
+  v_nb_outlier: "vecino a lo ancho",
 };
 
 export function translate(localeId: Locale, text: string) {

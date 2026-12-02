@@ -64,7 +64,8 @@ describe("plot re-centering", () => {
       metrePerUnit: 1,
       rowFilter: null,
     });
-    expect(result.method).toBe("dtm");
+    // Plant edges dominate the gradient tiles, so the script's residual gate falls back to the 3 m window.
+    expect(result.method).toBe("rolling");
     const dx = median(result.shifts.map((shift) => shift.dx));
     const dy = median(result.shifts.map((shift) => shift.dy));
     expect(Math.abs(dx - truth.dx)).toBeLessThan(0.08);

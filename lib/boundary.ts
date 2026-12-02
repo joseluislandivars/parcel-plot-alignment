@@ -91,12 +91,23 @@ function epsgFromName(name?: string) {
   return match ? Number(match[1]) : null;
 }
 
+function numberProp(props: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = props[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
+  }
+  return undefined;
+}
+
 function withIds(features: { rings: number[][][]; props: Record<string, unknown> }[]): Plot[] {
   const key = ID_KEYS.find((candidate) => features.some((feature) => feature.props[candidate] != null && feature.props[candidate] !== ""));
   return features.map((feature, index) => {
     const raw = key ? feature.props[key] : index + 1;
     if (key && (raw == null || raw === "")) throw new ParcelError("A plot is missing an id.");
-    return { id: String(raw), rings: feature.rings };
+    const row = numberProp(feature.props, ["row", "Row", "ROW"]);
+    const col = numberProp(feature.props, ["col", "Col", "COL", "column", "Column"]);
+    return { id: String(raw), rings: feature.rings, row, col };
   });
 }
 

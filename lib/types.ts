@@ -4,6 +4,10 @@ export type Ring = number[][];
 export type Plot = {
   id: string;
   rings: Ring[];
+  /** Trial row. Assigned from the boundary when the file has one. */
+  row?: number;
+  /** Position of the plot along its row. */
+  col?: number;
 };
 
 export type Params = {
@@ -33,11 +37,6 @@ export const DEFAULT_PARAMS: Params = {
   nbTol: 0.15,
   rows: "",
 };
-
-/** Rolling ground window and feature smoothing. Not exposed; they belong to the method. */
-export const ROLLING_WINDOW_M = 4;
-export const GAUSS_SIGMA_PX = 2;
-export const PLANT_WEIGHT = 0.5;
 
 export const ALLEY_WARN_M = 0.2;
 export const SHIFT_WARN_M = 0.3;

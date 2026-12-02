@@ -42,7 +42,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     void present;
   }
   const scale = metresPerUnit(rgbInfo.crs.unit || "m");
-  const grid = makeGrid(boundary.plots, input.params.res / scale, (input.params.search + input.params.expand + input.params.ring + 0.5) / scale);
+  const grid = makeGrid(boundary.plots, input.params.res / scale, (input.params.search + 3) / scale);
   progress(28, "Reading the orthomosaic");
   const rgbPlanes = (await sampleRaster(input.rgb, grid, [0, 1, 2], input.rgbOvr, true)) as Uint8Array[];
   const rgb: [Uint8Array, Uint8Array, Uint8Array] = [
@@ -84,10 +84,12 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
 export function makeGrid(plots: Parameters<typeof boundsOf>[0], res: number, margin: number): Grid {
   if (!(res > 0)) throw new ParcelError("Resolution has to be greater than zero.");
   const box = boundsOf(plots);
-  const originX = Math.floor((box.minX - margin) / res) * res;
-  const originY = Math.ceil((box.maxY + margin) / res) * res;
-  const width = Math.ceil((box.maxX + margin - originX) / res);
-  const height = Math.ceil((originY - (box.minY - margin)) / res);
+  const minX = box.minX - margin;
+  const maxY = box.maxY + margin;
+  const width = Math.ceil((box.maxX + margin - minX) / res);
+  const height = Math.ceil((maxY - (box.minY - margin)) / res);
+  const originX = minX;
+  const originY = maxY;
   if (width < 2 || height < 2) throw new ParcelError("The plots do not cover any ground.");
   if (width * height > 70_000_000) throw new ParcelError("The working grid is too large. Use a coarser resolution or a smaller area.");
   return { originX, originY, res, width, height };

@@ -55,11 +55,11 @@ The field procedure is in the free manual: Landivar Scott, Jose Luis, and contri
 
 ## Method
 
-Canopy height is the DSM minus the DTM. The DTM is lined up to the DSM by frequency-domain cross-correlation of the two surfaces, then a plane is fit to the lower part of the difference and removed. If there is no DTM, or that alignment does not hold, canopy height is the DSM minus a rolling 5th percentile in a 4 m window.
+Canopy height is the DSM minus a co-registered DTM. Registration is phase correlation of gradient-magnitude tiles, then a plane fit on bare ground. It is kept only when the tile shifts agree and the residual interquartile range is under 5 cm. Otherwise canopy height is the DSM minus a rolling 5th percentile in a 3 m window.
 
-The feature is the z-score of canopy height plus half the z-score of a plant probability. The probability is a two-class linear discriminant on brightness, yellowness, ExG−ExR, and a local texture. The feature is smoothed with a Gaussian of 2 pixels.
+The feature is the z-score of canopy height plus half the z-score of a plant probability. The probability is a linear discriminant on brightness, yellowness, ExG−ExR, and texture, trained on the inner 60% of each plot against the alley just outside it. The feature is smoothed with a Gaussian of 0.05 m.
 
-Stage 1 shifts each row as a rigid template. Stage 2 shifts each plot along the row and across the row by fitting a step on each pair of edges. A step is kept when the contrast and the width are acceptable. The shift is clamped, then checked against the four nearest plots. The output polygons are the inputs, translated. `dx` and `dy` are in the boundary CRS. `shift_m` is meters.
+Stage 1 shifts each row as a rigid template: the plots, minus a ring of width `ring` outside them. Stage 2 fits a two-level step on the along-row and across-row profiles. A step is kept when its contrast is above the minimum and its width is within `width-tol` meters of the row. The shift is clamped, then a plot that disagrees with the four nearest plots in its row, by column, takes the row median. `dx` and `dy` are in the boundary CRS. `shift_m` is meters.
 
 Before the run, Parcel blocks a missing CRS, a geographic CRS, a CRS mismatch, plots outside a raster, invalid geometry, and duplicate ids. It warns, and still runs, when the ground sample distance is coarser than typical, the horizontal unit is feet, the DSM has no vertical datum, the datum looks like NAD27, the alleys are high, the median shift is large, or many plots hit a clamp. Those ranges are typical, not hard limits.
 

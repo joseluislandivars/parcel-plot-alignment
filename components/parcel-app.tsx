@@ -263,7 +263,7 @@ export function ParcelApp() {
                   <li key={shift.id} className="flex justify-between gap-3 border-t border-black/5 py-1">
                     <span>{shift.id}</span>
                     <span className={cn("text-muted", shift.flag !== "ok" && "text-[#b45309]")}>
-                      {shift.shiftM.toFixed(2)} m · {t(shift.flag.split(",")[0] || "ok")}
+                      {shift.shiftM.toFixed(2)} m · {shift.flag.split(";").filter(Boolean).map((part) => t(part)).join("; ")}
                     </span>
                   </li>
                 ))}
