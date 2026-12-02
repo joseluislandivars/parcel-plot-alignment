@@ -741,28 +741,96 @@ function zoomLinear(src: Float64Array, h: number, w: number, oh: number, ow: num
   return { data: out, h: oh, w: ow };
 }
 
+/**
+ * Fills non-finite cells with the value of the nearest finite cell (ties go to the first in row-major order).
+ * Cells within NEAR_FILL pixels of valid data are searched exactly. Cells deeper inside a large empty area
+ * (outside the field, where the value never matters) take the value of the nearest cell found by a two-pass sweep.
+ */
+const NEAR_FILL = 8;
 function fillNearest(src: Float64Array, h: number, w: number) {
   const out = src.slice();
-  const missing: number[] = [];
-  for (let i = 0; i < src.length; i++) if (!Number.isFinite(src[i])) missing.push(i);
-  if (!missing.length || missing.length === src.length) return out;
-  for (const index of missing) {
-    const y = Math.floor(index / w);
-    const x = index - y * w;
-    let best = Infinity;
-    let value = 0;
-    for (let row = 0; row < h; row++) {
-      for (let col = 0; col < w; col++) {
-        const candidate = src[row * w + col];
-        if (!Number.isFinite(candidate)) continue;
-        const dist = (row - y) ** 2 + (col - x) ** 2;
-        if (dist < best) {
-          best = dist;
-          value = candidate;
-        }
+  let anyMissing = false;
+  let anyValid = false;
+  for (let i = 0; i < src.length; i++) {
+    if (Number.isFinite(src[i])) anyValid = true;
+    else anyMissing = true;
+  }
+  if (!anyMissing || !anyValid) return out;
+
+  // Chamfer sweep: approximate distance to, and value of, the nearest finite cell.
+  const dist = new Float32Array(src.length);
+  const far = new Float64Array(src.length);
+  for (let i = 0; i < src.length; i++) {
+    if (Number.isFinite(src[i])) {
+      far[i] = src[i];
+    } else {
+      dist[i] = Infinity;
+    }
+  }
+  const relax = (i: number, j: number, step: number) => {
+    const d = dist[j] + step;
+    if (d < dist[i]) {
+      dist[i] = d;
+      far[i] = far[j];
+    }
+  };
+  const SQ2 = Math.SQRT2;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (dist[i] === 0) continue;
+      if (x > 0) relax(i, i - 1, 1);
+      if (y > 0) {
+        relax(i, i - w, 1);
+        if (x > 0) relax(i, i - w - 1, SQ2);
+        if (x < w - 1) relax(i, i - w + 1, SQ2);
       }
     }
-    out[index] = value;
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      if (dist[i] === 0) continue;
+      if (x < w - 1) relax(i, i + 1, 1);
+      if (y < h - 1) {
+        relax(i, i + w, 1);
+        if (x < w - 1) relax(i, i + w + 1, SQ2);
+        if (x > 0) relax(i, i + w - 1, SQ2);
+      }
+    }
+  }
+
+  for (let index = 0; index < src.length; index++) {
+    if (Number.isFinite(src[index])) continue;
+    if (dist[index] > NEAR_FILL + 1) {
+      out[index] = far[index];
+      continue;
+    }
+    const y = Math.floor(index / w);
+    const x = index - y * w;
+    for (let radius = 2; ; radius *= 2) {
+      const r0 = Math.max(0, y - radius);
+      const r1 = Math.min(h - 1, y + radius);
+      const c0 = Math.max(0, x - radius);
+      const c1 = Math.min(w - 1, x + radius);
+      let best = Infinity;
+      let value = 0;
+      for (let row = r0; row <= r1; row++) {
+        for (let col = c0; col <= c1; col++) {
+          const candidate = src[row * w + col];
+          if (!Number.isFinite(candidate)) continue;
+          const d = (row - y) ** 2 + (col - x) ** 2;
+          if (d < best) {
+            best = d;
+            value = candidate;
+          }
+        }
+      }
+      if (best <= radius * radius || (r0 === 0 && r1 === h - 1 && c0 === 0 && c1 === w - 1)) {
+        out[index] = value;
+        break;
+      }
+    }
   }
   return out;
 }
