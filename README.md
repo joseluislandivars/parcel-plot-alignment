@@ -19,7 +19,6 @@ Open http://127.0.0.1:3847. No API key is required. `npm test` runs the unit tes
 
 - Choose a plot boundary: a zipped shapefile (`.shp`, `.dbf`, `.shx`, and `.prj`), a GeoPackage, or a GeoJSON file.
 - Choose an RGB orthomosaic GeoTIFF and a DSM GeoTIFF. A DTM GeoTIFF is optional.
-- If a raster has an external `.ovr`, choose that too. The name should match the raster (`mosaic.tif` and `mosaic.tif.ovr`).
 - Edit the parameters if you need to. The defaults are the ones below. A row list such as `1-4, 8` runs only those rows.
 - Run. The original boundaries and the re-centered boundaries draw on the orthomosaic. Flagged plots are marked.
 - Download the re-centered boundary as a zipped shapefile, a GeoPackage, or GeoJSON, in the same CRS as the input. The CSV has one row per plot. The summary has the flag counts, the canopy-height method, and the median, 95th percentile, and maximum shift.
@@ -28,7 +27,7 @@ Open http://127.0.0.1:3847. No API key is required. `npm test` runs the unit tes
 
 The orthomosaic, the DSM, and the DTM need to have been processed with ground control points surveyed with survey-grade RTK or PPK GNSS. The boundary and every raster have to share one projected CRS, in meters, and they have to cover the same ground. Parcel only corrects a small leftover shift. It does not georeference the flight.
 
-RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF. Other bands, including alpha, are ignored.
+RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.
 
 Multispectral orthomosaics work too. Parcel needs the red, green and blue bands; NIR, red edge and alpha are ignored, and any band order is fine. Band roles are read from the band names. If the file has none, choose the three bands in the app. Radiometric calibration is not needed to align plots, but it is recommended if you will compare vegetation indices across dates.
 
@@ -73,7 +72,7 @@ Stage 1 shifts each row as a rigid template: the plots, minus a ring of width `r
 
 Before the run, Parcel blocks a missing CRS, a geographic CRS, a CRS mismatch, plots outside a raster, invalid geometry, and duplicate ids. It warns, and still runs, when the ground sample distance is coarser than typical, the horizontal unit is feet, the DSM has no vertical datum, the datum looks like NAD27, the alleys are high, the median shift is large, or many plots hit a clamp. Those ranges are typical, not hard limits.
 
-Large rasters are read from an internal overview, or from an external `.ovr`, in windows. The full-resolution grid is not decoded into memory.
+Large rasters are read from an internal overview in windows. The full-resolution grid is not decoded into memory.
 
 ## Privacy
 

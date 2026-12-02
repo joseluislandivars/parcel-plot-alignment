@@ -38,11 +38,8 @@ export function ParcelApp() {
   const [rgbFile, setRgbFile] = useState<File | null>(null);
   const [bandInfo, setBandInfo] = useState<OrthoBands | null>(null);
   const [bandPick, setBandPick] = useState<BandRoles>({ red: 2, green: 1, blue: 0 });
-  const [rgbOvr, setRgbOvr] = useState<File | null>(null);
   const [dsmFile, setDsmFile] = useState<File | null>(null);
-  const [dsmOvr, setDsmOvr] = useState<File | null>(null);
   const [dtmFile, setDtmFile] = useState<File | null>(null);
-  const [dtmOvr, setDtmOvr] = useState<File | null>(null);
   const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
@@ -140,11 +137,8 @@ export function ParcelApp() {
       boundary: await boundaryFile.arrayBuffer(),
       rgb: rgbFile,
       bands: bandInfo?.kind === "multi" ? bandInfo.roles ?? bandPick : null,
-      rgbOvr,
       dsm: dsmFile,
-      dsmOvr,
       dtm: dtmFile,
-      dtmOvr,
       params,
     });
   }
@@ -195,13 +189,10 @@ export function ParcelApp() {
           </div>
           <div className="flex flex-col gap-2 px-4 py-3">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFile={(file) => void chooseBoundary(file)} />
-            <FileSlot label={t("Orthomosaic")} hint={t("GeoTIFF. An external .ovr is optional.")} note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF. Other bands, including alpha, are ignored.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
+            <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
             {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={setBandPick} t={t} fillText={fillText} /> : null}
-            <FileSlot label={t("Orthomosaic overview")} hint={t("Optional")} file={rgbOvr} accept=".ovr,.tif,.tiff" onFile={setRgbOvr} />
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
-            <FileSlot label={t("DSM overview")} hint={t("Optional")} file={dsmOvr} accept=".ovr,.tif,.tiff" onFile={setDsmOvr} />
             <FileSlot label={t("DTM, optional")} hint="GeoTIFF" file={dtmFile} accept=".tif,.tiff" onFile={setDtmFile} />
-            <FileSlot label={t("DTM overview")} hint={t("Optional")} file={dtmOvr} accept=".ovr,.tif,.tiff" onFile={setDtmOvr} />
             <p className="text-[13px] leading-snug text-muted">
               {t("Survey GCPs with RTK GNSS on a tripod. A phone GPS is typically off by meters.")}{" "}
               <a className="text-blue" href={MANUAL} target="_blank" rel="noreferrer">

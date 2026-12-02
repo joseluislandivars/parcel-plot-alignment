@@ -14,11 +14,8 @@ export type RunInput = {
   rgb: Blob;
   /** Multispectral orthomosaics only: which bands are red, green and blue. Found from the band names when omitted. */
   bands?: BandRoles | null;
-  rgbOvr?: Blob | null;
   dsm: Blob;
-  dsmOvr?: Blob | null;
   dtm?: Blob | null;
-  dtmOvr?: Blob | null;
   params: Params;
 };
 
@@ -54,10 +51,10 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     const roles = input.bands ?? ortho.roles;
     if (!roles) throw new ParcelError("Choose which bands are red, green and blue.");
     if (new Set([roles.red, roles.green, roles.blue]).size < 3) throw new ParcelError("Red, green and blue need three different bands.");
-    const planes = (await sampleRaster(input.rgb, grid, [roles.red, roles.green, roles.blue], input.rgbOvr, false, { maskAlpha: true })) as Float32Array[];
+    const planes = (await sampleRaster(input.rgb, grid, [roles.red, roles.green, roles.blue], false, { maskAlpha: true })) as Float32Array[];
     rgb = stretchToBytes(planes);
   } else {
-    const rgbPlanes = (await sampleRaster(input.rgb, grid, [0, 1, 2], input.rgbOvr, true, { maskAlpha: true })) as Uint8Array[];
+    const rgbPlanes = (await sampleRaster(input.rgb, grid, [0, 1, 2], true, { maskAlpha: true })) as Uint8Array[];
     rgb = [
       rgbPlanes[0],
       rgbPlanes[Math.min(1, rgbPlanes.length - 1)] ?? rgbPlanes[0],
@@ -65,11 +62,11 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     ];
   }
   progress(48, "Reading the DSM");
-  const dsm = ((await sampleRaster(input.dsm, grid, [0], input.dsmOvr, false)) as Float32Array[])[0];
+  const dsm = ((await sampleRaster(input.dsm, grid, [0], false)) as Float32Array[])[0];
   let dtm: Float32Array | null = null;
   if (input.dtm) {
     progress(58, "Reading the DTM");
-    dtm = ((await sampleRaster(input.dtm, grid, [0], input.dtmOvr, false)) as Float32Array[])[0];
+    dtm = ((await sampleRaster(input.dtm, grid, [0], false)) as Float32Array[])[0];
   }
   const result = recenterField({
     plots: boundary.plots,

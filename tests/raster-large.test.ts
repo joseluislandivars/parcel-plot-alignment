@@ -59,7 +59,7 @@ describe("windowed raster reads", () => {
       width: 240,
       height: 280,
     };
-    const [band] = (await sampleRaster(blob, grid, [0], null, false)) as Float32Array[];
+    const [band] = (await sampleRaster(blob, grid, [0], false)) as Float32Array[];
     const inside = band[Math.floor(140) * grid.width + 80];
     const outside = band[10 * grid.width + 10];
     const elapsed = Date.now() - started;
@@ -76,7 +76,7 @@ describe("windowed raster reads", () => {
     };
     const wideStarted = Date.now();
     const heapBefore = process.memoryUsage().heapUsed;
-    const [wideBand] = (await sampleRaster(blob, wide, [0], null, false)) as Float32Array[];
+    const [wideBand] = (await sampleRaster(blob, wide, [0], false)) as Float32Array[];
     const wideHeap = process.memoryUsage().heapUsed - heapBefore;
     console.log(JSON.stringify({
       fullWidthPx: fullW,
@@ -90,17 +90,5 @@ describe("windowed raster reads", () => {
     expect(wideBand.length).toBe(wide.width * wide.height);
     expect(wideHeap).toBeLessThan(2_500_000_000);
     expect(heap).toBeLessThan(2_500_000_000);
-  });
-
-  it("reads an external overview file when one is chosen", async () => {
-    const originX = 500000;
-    const originY = 3300100;
-    const res = 0.02;
-    const full = writeGeotiff([{ width: 800, height: 600, res, originX, originY, epsg: 32615, tiles: constantTile(0) }]);
-    const over = writeGeotiff([{ width: 200, height: 150, res: res * 4, originX, originY, epsg: 32615, tiles: patternTile(() => 180) }]);
-    const grid = { originX, originY, res: 0.08, width: 40, height: 30 };
-    const [band] = (await sampleRaster(new Blob([full]), grid, [0], new Blob([over]), false)) as Float32Array[];
-    const mean = band.reduce((sum, value) => sum + value, 0) / band.length;
-    expect(mean).toBeGreaterThan(100);
   });
 });

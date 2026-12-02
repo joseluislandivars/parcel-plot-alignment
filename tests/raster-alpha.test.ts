@@ -24,7 +24,7 @@ describe("orthomosaic bands", () => {
       },
     ]);
     const grid = { originX, originY, res, width, height };
-    const [red, green, blue] = (await sampleRaster(new Blob([tiff]), grid, [0, 1, 2], null, true, { maskAlpha: true })) as Uint8Array[];
+    const [red, green, blue] = (await sampleRaster(new Blob([tiff]), grid, [0, 1, 2], true, { maskAlpha: true })) as Uint8Array[];
     const opaque = 4 * width + 4;
     const clear = 4 * width + 24;
     expect([red[opaque], green[opaque], blue[opaque]]).toEqual([10, 40, 70]);

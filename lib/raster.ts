@@ -34,7 +34,7 @@ async function openTiff(blob: Blob): Promise<GeoTIFF> {
   return fromBlob(blob);
 }
 
-async function imagesOf(blob: Blob, base?: SourceImage | null): Promise<SourceImage[]> {
+async function imagesOf(blob: Blob): Promise<SourceImage[]> {
   const tiff = await openTiff(blob);
   const count = await tiff.getImageCount();
   const out: SourceImage[] = [];
@@ -42,23 +42,14 @@ async function imagesOf(blob: Blob, base?: SourceImage | null): Promise<SourceIm
     const image = await tiff.getImage(i);
     const box = image.getBoundingBox();
     const resolution = image.getResolution();
-    let resX = Math.abs(resolution[0] || 0);
-    let resY = Math.abs(resolution[1] || 0);
-    let minX = box[0];
-    let minY = box[1];
-    let maxX = box[2];
-    let maxY = box[3];
+    const resX = Math.abs(resolution[0] || 0);
+    const resY = Math.abs(resolution[1] || 0);
+    const minX = box[0];
+    const minY = box[1];
+    const maxX = box[2];
+    const maxY = box[3];
     const width = image.getWidth();
     const height = image.getHeight();
-    if (base && (!Number.isFinite(resX) || resX === 0 || maxX - minX < resX)) {
-      const factor = base.width / width;
-      resX = base.resX * factor;
-      resY = base.resY * factor;
-      minX = base.minX;
-      maxY = base.maxY;
-      maxX = minX + width * resX;
-      minY = maxY - height * resY;
-    }
     out.push({ image, resX, resY, minX, minY, maxX, maxY, width, height });
   }
   return out;
@@ -152,14 +143,11 @@ export async function sampleRaster(
   blob: Blob,
   grid: Grid,
   bands: number[],
-  ovr?: Blob | null,
   asByte = false,
   options?: { maskAlpha?: boolean },
 ): Promise<Array<Float32Array | Uint8Array>> {
   const main = await imagesOf(blob);
-  const base = main[0];
-  const extra = ovr ? await imagesOf(ovr, base) : [];
-  const image = chooseImage([...main, ...extra], grid.res);
+  const image = chooseImage(main, grid.res);
   const nodata = image.image.getGDALNoData();
   const sampleCount = image.image.getSamplesPerPixel();
   const useBands = bands.map((band) => Math.min(sampleCount - 1, Math.max(0, band)));
