@@ -47,13 +47,14 @@ describe("checks", () => {
     expect(warnings.some((warning) => warning.code === "gsd-ortho")).toBe(true);
   });
 
-  it("rejects duplicate ids and a self-crossing ring", async () => {
+  it("numbers plots when every id column repeats, and rejects a self-crossing ring", async () => {
     const dup = {
       type: "FeatureCollection",
       crs: { type: "name", properties: { name: "EPSG:32615" } },
-      features: [feature("1"), feature("1")],
+      features: [feature("9"), feature("9")],
     };
-    await expect(parseBoundary("plots.geojson", json(dup))).rejects.toThrow(/same id/);
+    const parsed = await parseBoundary("plots.geojson", json(dup));
+    expect(parsed.plots.map((plot) => plot.id)).toEqual(["1", "2"]);
     const bowtie = {
       type: "FeatureCollection",
       crs: { type: "name", properties: { name: "EPSG:32615" } },

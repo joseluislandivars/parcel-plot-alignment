@@ -10,6 +10,8 @@ const UTM15_WKT =
 const ESRI_UTM15 =
   'PROJCS["WGS_1984_UTM_Zone_15N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-93.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]';
 const WGS84_WKT = 'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433],AUTHORITY["EPSG","4326"]]';
+const UTM14_WKT =
+  'PROJCS["WGS 84 / UTM zone 14N",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",-99],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","32614"]]';
 
 function square(x: number, y: number, size: number): number[][] {
   return [[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]];
@@ -61,4 +63,89 @@ describe("zipped shapefile boundaries", () => {
     expect(parsed.crs.epsg).toBe(32615);
     expect(parsed.plots[0].rings[0][0]).toEqual([300000, 3300000]);
   });
+
+  it("uses unique fid values when cultivar names repeat, including a Row name column", async () => {
+    const cultivars = ["Alfabar", "Bulldog 805"];
+    const records: { ring: number[][]; fid: number; row: number; col: number; label: number; name: string }[] = [];
+    for (let row = 1; row <= 6; row++) {
+      for (let col = 1; col <= 6; col++) {
+        const fid = records.length + 1;
+        records.push({
+          ring: square(700000 + col * 8, 3400000 + row * 12, 4),
+          fid,
+          row,
+          col,
+          label: ((fid - 1) % 4) + 1,
+          name: cultivars[(fid - 1) % 2],
+        });
+      }
+    }
+    const written = [...records].reverse();
+    const fields: DbfField[] = [
+      { name: "fid", type: "N", size: 10, dec: 0 },
+      { name: "Row name", type: "C", size: 8, dec: 0 },
+      { name: "Col", type: "C", size: 8, dec: 0 },
+      { name: "id_label", type: "N", size: 10, dec: 0 },
+      { name: "name", type: "C", size: 32, dec: 0 },
+    ];
+    const blob = await shapefileZip(
+      written.map((record) => ({ id: String(record.fid), rings: [record.ring] })),
+      [],
+      crsFromParts(32614, null),
+    );
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    zip.file("plots_recentered.prj", UTM14_WKT);
+    zip.file(
+      "plots_recentered.dbf",
+      writeDbf(
+        fields,
+        written.map((record) => [String(record.fid), String(record.row), String(record.col), String(record.label), record.name]),
+      ),
+    );
+    const parsed = await parseBoundary("plot_boundary.zip", await zip.generateAsync({ type: "arraybuffer" }));
+    expect(parsed.crs.epsg).toBe(32614);
+    expect(parsed.plots).toHaveLength(36);
+    expect(parsed.plots.map((plot) => plot.id)).toEqual(written.map((record) => String(record.fid)));
+    expect(parsed.plots.map((plot) => plot.row)).toEqual(written.map((record) => record.row));
+    expect(parsed.plots.map((plot) => plot.col)).toEqual(written.map((record) => record.col));
+    expect(new Set(parsed.plots.map((plot) => plot.id)).size).toBe(36);
+  });
 });
+
+type DbfField = { name: string; type: "C" | "N"; size: number; dec: number };
+
+function writeDbf(fields: DbfField[], rows: string[][]) {
+  const headerLength = 32 + fields.length * 32 + 1;
+  const recordLength = 1 + fields.reduce((sum, field) => sum + field.size, 0);
+  const file = Buffer.alloc(headerLength + rows.length * recordLength + 1);
+  file[0] = 0x03;
+  const now = new Date();
+  file[1] = now.getFullYear() - 1900;
+  file[2] = now.getMonth() + 1;
+  file[3] = now.getDate();
+  file.writeUInt32LE(rows.length, 4);
+  file.writeUInt16LE(headerLength, 8);
+  file.writeUInt16LE(recordLength, 10);
+  file[29] = 0x57;
+  fields.forEach((field, index) => {
+    const offset = 32 + index * 32;
+    file.write(field.name, offset, "ascii");
+    file.write(field.type, offset + 11, "ascii");
+    file[offset + 16] = field.size;
+    file[offset + 17] = field.dec;
+  });
+  file[headerLength - 1] = 0x0d;
+  rows.forEach((row, index) => {
+    const offset = headerLength + index * recordLength;
+    file[offset] = 0x20;
+    let cursor = offset + 1;
+    fields.forEach((field, fieldIndex) => {
+      const text = row[fieldIndex].slice(0, field.size);
+      if (field.type === "N") file.write(text.padStart(field.size, " "), cursor, "ascii");
+      else file.write(text.padEnd(field.size, " "), cursor, "ascii");
+      cursor += field.size;
+    });
+  });
+  file[file.length - 1] = 0x1a;
+  return file;
+}

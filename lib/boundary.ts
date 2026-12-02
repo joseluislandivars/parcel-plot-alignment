@@ -5,7 +5,7 @@ import { crsFromParts, epsgFromWkt, type Crs } from "@/lib/crs";
 import { assertUniqueIds, closed, validatePlot } from "@/lib/geometry";
 import { ParcelError, type Plot } from "@/lib/types";
 
-const ID_KEYS = ["plot_id", "PLOT_ID", "Plot_ID", "plotid", "PlotID", "plot", "Plot", "PLOT", "id", "ID", "Id", "name", "Name", "NAME"];
+const ID_KEYS = ["plot_id", "PLOT_ID", "Plot_ID", "plotid", "PlotID", "plot", "Plot", "PLOT", "id", "ID", "Id", "fid", "FID", "OBJECTID", "objectid", "name", "Name", "NAME"];
 
 export type BoundaryFile = {
   plots: Plot[];
@@ -100,12 +100,20 @@ function numberProp(props: Record<string, unknown>, keys: string[]) {
   return undefined;
 }
 
+function idText(value: unknown) {
+  if (value == null || value === "") return null;
+  return String(value);
+}
+
 function withIds(features: { rings: number[][][]; props: Record<string, unknown> }[]): Plot[] {
-  const key = ID_KEYS.find((candidate) => features.some((feature) => feature.props[candidate] != null && feature.props[candidate] !== ""));
+  const key = ID_KEYS.find((candidate) => {
+    const ids = features.map((feature) => idText(feature.props[candidate]));
+    return ids.every((id) => id != null) && new Set(ids).size === ids.length;
+  });
   return features.map((feature, index) => {
     const raw = key ? feature.props[key] : index + 1;
-    if (key && (raw == null || raw === "")) throw new ParcelError("A plot is missing an id.");
-    const row = numberProp(feature.props, ["row", "Row", "ROW"]);
+    if (key && idText(raw) == null) throw new ParcelError("A plot is missing an id.");
+    const row = numberProp(feature.props, ["row", "Row", "ROW", "Row name", "row name", "ROW NAME"]);
     const col = numberProp(feature.props, ["col", "Col", "COL", "column", "Column"]);
     return { id: String(raw), rings: feature.rings, row, col };
   });
