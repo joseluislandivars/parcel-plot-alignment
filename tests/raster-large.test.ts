@@ -91,4 +91,16 @@ describe("windowed raster reads", () => {
     expect(wideHeap).toBeLessThan(2_500_000_000);
     expect(heap).toBeLessThan(2_500_000_000);
   });
+
+  it("reads an external overview file when one is chosen", async () => {
+    const originX = 500000;
+    const originY = 3300100;
+    const res = 0.02;
+    const full = writeGeotiff([{ width: 800, height: 600, res, originX, originY, epsg: 32615, tiles: constantTile(0) }]);
+    const over = writeGeotiff([{ width: 200, height: 150, res: res * 4, originX, originY, epsg: 32615, tiles: patternTile(() => 180) }]);
+    const grid = { originX, originY, res: 0.08, width: 40, height: 30 };
+    const [band] = (await sampleRaster(new Blob([full]), grid, [0], new Blob([over]), false)) as Float32Array[];
+    const mean = band.reduce((sum, value) => sum + value, 0) / band.length;
+    expect(mean).toBeGreaterThan(100);
+  });
 });
