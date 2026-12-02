@@ -7,6 +7,7 @@ import { toast, Toaster } from "sonner";
 import { LanguageToggle, useDocumentLanguage, useFill, useT } from "@/components/locale";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
 import { Button } from "@/components/ui/button";
+import { describeBands, type BandRoles, type OrthoBands } from "@/lib/bands";
 import { parseBoundary } from "@/lib/boundary";
 import { cn } from "@/lib/cn";
 import type { Crs } from "@/lib/crs";
@@ -35,6 +36,8 @@ export function ParcelApp() {
   useDocumentLanguage();
   const [boundaryFile, setBoundaryFile] = useState<File | null>(null);
   const [rgbFile, setRgbFile] = useState<File | null>(null);
+  const [bandInfo, setBandInfo] = useState<OrthoBands | null>(null);
+  const [bandPick, setBandPick] = useState<BandRoles>({ red: 2, green: 1, blue: 0 });
   const [rgbOvr, setRgbOvr] = useState<File | null>(null);
   const [dsmFile, setDsmFile] = useState<File | null>(null);
   const [dsmOvr, setDsmOvr] = useState<File | null>(null);
@@ -62,6 +65,19 @@ export function ParcelApp() {
     } catch (error) {
       setParsed(null);
       toast.error(t(error instanceof Error ? error.message : "The run failed."));
+    }
+  }
+
+  async function chooseOrtho(file: File | null) {
+    setRgbFile(file);
+    setBandInfo(null);
+    if (!file) return;
+    try {
+      const info = await describeBands(file);
+      setBandInfo(info);
+      setBandPick(info.guess);
+    } catch {
+      setBandInfo(null);
     }
   }
 
@@ -123,6 +139,7 @@ export function ParcelApp() {
       boundaryName: boundaryFile.name,
       boundary: await boundaryFile.arrayBuffer(),
       rgb: rgbFile,
+      bands: bandInfo?.kind === "multi" ? bandInfo.roles ?? bandPick : null,
       rgbOvr,
       dsm: dsmFile,
       dsmOvr,
@@ -178,7 +195,8 @@ export function ParcelApp() {
           </div>
           <div className="flex flex-col gap-2 px-4 py-3">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFile={(file) => void chooseBoundary(file)} />
-            <FileSlot label={t("Orthomosaic")} hint={t("GeoTIFF. An external .ovr is optional.")} note={t("RGB GeoTIFF with red, green and blue as bands 1–3. An extra alpha band is ignored.")} file={rgbFile} accept=".tif,.tiff" onFile={setRgbFile} />
+            <FileSlot label={t("Orthomosaic")} hint={t("GeoTIFF. An external .ovr is optional.")} note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF. Other bands, including alpha, are ignored.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
+            {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={setBandPick} t={t} fillText={fillText} /> : null}
             <FileSlot label={t("Orthomosaic overview")} hint={t("Optional")} file={rgbOvr} accept=".ovr,.tif,.tiff" onFile={setRgbOvr} />
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
             <FileSlot label={t("DSM overview")} hint={t("Optional")} file={dsmOvr} accept=".ovr,.tif,.tiff" onFile={setDsmOvr} />
@@ -298,6 +316,57 @@ export function ParcelApp() {
         <span className="h-0.5 w-6 bg-blue" />
       </div>
     </main>
+  );
+}
+
+function BandPicker({
+  info,
+  value,
+  onChange,
+  t,
+  fillText,
+}: {
+  info: OrthoBands;
+  value: BandRoles;
+  onChange: (value: BandRoles) => void;
+  t: (text: string) => string;
+  fillText: (text: string, values: Record<string, string | number>) => string;
+}) {
+  if (info.roles) {
+    return (
+      <p className="text-xs leading-snug text-muted">
+        {fillText("Multispectral. Red is band {r}, green is band {g}, blue is band {b}, from the band names.", {
+          r: info.roles.red + 1,
+          g: info.roles.green + 1,
+          b: info.roles.blue + 1,
+        })}
+      </p>
+    );
+  }
+  const options = Array.from({ length: info.count }, (_, index) => ({ index, label: info.names[index] ? `${index + 1} · ${info.names[index]}` : String(index + 1) }));
+  const keys: { key: keyof BandRoles; label: string }[] = [
+    { key: "red", label: "Red band" },
+    { key: "green", label: "Green band" },
+    { key: "blue", label: "Blue band" },
+  ];
+  return (
+    <div>
+      <p className="mb-1 text-xs leading-snug text-muted">{t("Multispectral. Choose the red, green and blue bands.")}</p>
+      <div className="grid grid-cols-3 gap-2">
+        {keys.map(({ key, label }) => (
+          <label key={key} className="field">
+            <span>{t(label)}</span>
+            <select value={value[key]} onChange={(event) => onChange({ ...value, [key]: Number(event.target.value) })}>
+              {options.map((option) => (
+                <option key={option.index} value={option.index}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }
 

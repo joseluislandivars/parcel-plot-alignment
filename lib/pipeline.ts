@@ -2,7 +2,9 @@ import { parseBoundary, type BoundaryFile } from "@/lib/boundary";
 import { assertLayers, parseRows } from "@/lib/checks";
 import { boundsOf } from "@/lib/geometry";
 import { metresPerUnit } from "@/lib/crs";
+import { describeBands, type BandRoles } from "@/lib/bands";
 import { readRasterInfo, sampleRaster, type RasterInfo } from "@/lib/raster";
+import { stretchToBytes } from "@/lib/stretch";
 import { recenterField } from "@/lib/recenter";
 import { ParcelError, type ChmMethod, type Grid, type Params, type PlotShift, type WarningCode } from "@/lib/types";
 
@@ -10,6 +12,8 @@ export type RunInput = {
   boundaryName: string;
   boundary: ArrayBuffer;
   rgb: Blob;
+  /** Multispectral orthomosaics only: which bands are red, green and blue. Found from the band names when omitted. */
+  bands?: BandRoles | null;
   rgbOvr?: Blob | null;
   dsm: Blob;
   dsmOvr?: Blob | null;
@@ -44,12 +48,22 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
   const scale = metresPerUnit(rgbInfo.crs.unit || "m");
   const grid = makeGrid(boundary.plots, input.params.res / scale, (input.params.search + 3) / scale);
   progress(28, "Reading the orthomosaic");
-  const rgbPlanes = (await sampleRaster(input.rgb, grid, [0, 1, 2], input.rgbOvr, true, { maskAlpha: true })) as Uint8Array[];
-  const rgb: [Uint8Array, Uint8Array, Uint8Array] = [
-    rgbPlanes[0],
-    rgbPlanes[Math.min(1, rgbPlanes.length - 1)] ?? rgbPlanes[0],
-    rgbPlanes[Math.min(2, rgbPlanes.length - 1)] ?? rgbPlanes[0],
-  ];
+  const ortho = await describeBands(input.rgb);
+  let rgb: [Uint8Array, Uint8Array, Uint8Array];
+  if (ortho.kind === "multi") {
+    const roles = input.bands ?? ortho.roles;
+    if (!roles) throw new ParcelError("Choose which bands are red, green and blue.");
+    if (new Set([roles.red, roles.green, roles.blue]).size < 3) throw new ParcelError("Red, green and blue need three different bands.");
+    const planes = (await sampleRaster(input.rgb, grid, [roles.red, roles.green, roles.blue], input.rgbOvr, false, { maskAlpha: true })) as Float32Array[];
+    rgb = stretchToBytes(planes);
+  } else {
+    const rgbPlanes = (await sampleRaster(input.rgb, grid, [0, 1, 2], input.rgbOvr, true, { maskAlpha: true })) as Uint8Array[];
+    rgb = [
+      rgbPlanes[0],
+      rgbPlanes[Math.min(1, rgbPlanes.length - 1)] ?? rgbPlanes[0],
+      rgbPlanes[Math.min(2, rgbPlanes.length - 1)] ?? rgbPlanes[0],
+    ];
+  }
   progress(48, "Reading the DSM");
   const dsm = ((await sampleRaster(input.dsm, grid, [0], input.dsmOvr, false)) as Float32Array[])[0];
   let dtm: Float32Array | null = null;

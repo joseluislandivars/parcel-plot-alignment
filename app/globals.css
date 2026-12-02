@@ -119,6 +119,16 @@ select:focus-visible {
   font-size: 12px;
 }
 
+.field select {
+  height: 36px;
+  width: 100%;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 10px;
+  background: white;
+  padding: 0 0.4rem;
+  color: var(--color-ink);
+}
+
 .field input[type="number"],
 .field input[type="text"] {
   height: 36px;
