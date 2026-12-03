@@ -27,6 +27,7 @@ export function MapCanvas({
 }) {
   const node = useRef<HTMLDivElement>(null);
   const [fallback, setFallback] = useState(false);
+  const [fallbackZoom, setFallbackZoom] = useState(0);
   const mapRef = useRef<Map | null>(null);
   const dataRef = useRef({ original, shifted, image });
   useEffect(() => {
@@ -78,19 +79,27 @@ export function MapCanvas({
   }, [original, shifted, image]);
 
   useEffect(() => {
-    if (!zoom || !mapRef.current) return;
+    if (!zoom) return;
+    if (fallback) {
+      // The zoom event is supplied by the parent control.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setFallbackZoom((level) => Math.max(-5, Math.min(8, level + zoom.dir)));
+      return;
+    }
+    if (!mapRef.current) return;
     mapRef.current.zoomTo(mapRef.current.getZoom() + zoom.dir, { duration: 200 });
-  }, [zoom]);
+  }, [zoom, fallback]);
 
-  return fallback ? <FallbackMap original={original} shifted={shifted} image={image} /> : <div ref={node} className="map-root absolute inset-0" />;
+  return fallback ? <FallbackMap original={original} shifted={shifted} image={image} zoom={fallbackZoom} /> : <div ref={node} className="map-root absolute inset-0" />;
 }
 
-function FallbackMap({ original, shifted, image }: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null }) {
+function FallbackMap({ original, shifted, image, zoom }: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null; zoom: number }) {
   const bounds = boundsOf(shifted ?? original);
   if (!bounds) return <div className="map-root absolute inset-0" />;
   const [[west, south], [east, north]] = bounds;
   const pad = Math.max(east - west, north - south, 0.00001) * 0.15;
-  const x = west - pad, y = -north - pad, width = east - west + 2 * pad, height = north - south + 2 * pad;
+  const width = (east - west + 2 * pad) / 2 ** zoom, height = (north - south + 2 * pad) / 2 ** zoom;
+  const x = (west + east - width) / 2, y = (-north - south - height) / 2;
   const paths = (data: GeoJSON.FeatureCollection | null) => data?.features.flatMap((feature, index) => {
     if (feature.geometry?.type !== "Polygon") return [];
     return feature.geometry.coordinates.map((ring, i) => <path key={`${index}-${i}`} d={ring.map(([lon, lat], n) => `${n ? "L" : "M"}${lon} ${-lat}`).join(" ") + " Z"} fill="none" stroke={data === shifted ? "#0071e3" : "white"} strokeWidth={width / 500} />);

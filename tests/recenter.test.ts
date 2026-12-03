@@ -73,6 +73,14 @@ describe("plot re-centering", () => {
     for (const shift of result.shifts) expect(shift.flag).toBe("ok");
   });
 
+  it("uses a supplied CHM and falls back when it is absent", () => {
+    const scene = synthetic({ dx: 0, dy: 0 }, false);
+    const input = { plots: scene.plots, rgb: scene.rgb, dsm: scene.dsm, dtm: null, grid: scene.grid, params: { ...DEFAULT_PARAMS, res: scene.grid.res }, metrePerUnit: 1, rowFilter: null };
+    const chm = Float32Array.from(scene.dsm, (value) => value - 100);
+    expect(recenterField({ ...input, chm }).method).toBe("chm");
+    expect(recenterField({ ...input, chm: null }).method).toBe("rolling");
+  });
+
   it("recovers the shift from a rolling canopy height when there is no DTM", () => {
     const truth = { dx: -0.22, dy: 0.16 };
     const scene = synthetic(truth, false);
