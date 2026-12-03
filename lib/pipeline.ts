@@ -55,7 +55,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
   let rgb: [Uint8Array, Uint8Array, Uint8Array];
   if (ortho.kind === "multi") {
     const roles = input.bands ?? ortho.roles;
-    if (!roles) throw new ParcelError("Choose which bands are red, green and blue.");
+    if (!roles || [roles.red, roles.green, roles.blue].some((band) => !Number.isInteger(band) || band < 0 || band >= ortho.count)) throw new ParcelError("Choose which bands are red, green and blue.");
     if (new Set([roles.red, roles.green, roles.blue]).size < 3) throw new ParcelError("Red, green and blue need three different bands.");
     const planes = (await sampleRaster(input.rgb, grid, [roles.red, roles.green, roles.blue], false, { maskAlpha: true })) as Float32Array[];
     rgb = stretchToBytes(planes);

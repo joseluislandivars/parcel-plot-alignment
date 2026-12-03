@@ -83,7 +83,7 @@ export function ParcelApp() {
     try {
       const info = await describeBands(file);
       setBandInfo(info);
-      setBandPick(info.guess);
+      setBandPick(info.roles ?? { red: -1, green: -1, blue: -1 });
       if (boundaryFile) {
         const boundary = await parseBoundary(boundaryFile.name, await boundaryFile.arrayBuffer());
         setParsed(reprojectGeoJson(boundary, (await readRasterInfo(file)).crs));
@@ -355,8 +355,8 @@ function BandPicker({
         {keys.map(({ key, label }) => (
           <label key={key} className="field">
             <span>{t(label)}</span>
-            <select value={value[key] ?? ""} onChange={(event) => onChange({ ...value, [key]: event.target.value === "" ? undefined : Number(event.target.value) })}>
-              {(key === "nir" || key === "rededge") ? <option value="">{t("Not selected")}</option> : null}
+            <select value={value[key] == null || value[key] === -1 ? "" : value[key]} onChange={(event) => onChange({ ...value, [key]: event.target.value === "" ? (key === "red" || key === "green" || key === "blue" ? -1 : undefined) : Number(event.target.value) })}>
+              <option value="">{t("Not selected")}</option>
               {options.map((option) => (
                 <option key={option.index} value={option.index}>
                   {option.label}
