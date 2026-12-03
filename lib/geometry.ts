@@ -68,7 +68,7 @@ export function centroid(plot: Plot) {
 
 export function translatePlot(plot: Plot, dx: number, dy: number): Plot {
   return {
-    id: plot.id,
+    ...plot,
     rings: plot.rings.map((ring) => ring.map(([x, y]) => [x + dx, y + dy])),
   };
 }

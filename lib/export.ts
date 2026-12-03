@@ -14,25 +14,30 @@ export function shiftedPlots(plots: Plot[], shifts: PlotShift[]) {
   });
 }
 
+const GENERATED = ["plot_id", "row", "dx", "dy", "shift_m", "flag"] as const;
+function exportRows(plots: Plot[], shifts: PlotShift[]) {
+  const names = [...new Set(plots.flatMap((plot) => Object.keys(plot.properties ?? {})))];
+  const used = new Set(names.map((name) => name.toLowerCase()));
+  const generated = GENERATED.map((name) => {
+    let candidate: string = name;
+    while (used.has(candidate.toLowerCase())) candidate = `parcel_${candidate}`;
+    used.add(candidate.toLowerCase());
+    return candidate;
+  });
+  const byId = new Map(shifts.map((shift) => [shift.id, shift]));
+  return { names: [...names, ...generated], rows: plots.map((plot) => {
+    const shift = byId.get(plot.id);
+    return { ...plot.properties, [generated[0]]: plot.id, [generated[1]]: shift?.row ?? "", [generated[2]]: round(shift?.dx ?? 0), [generated[3]]: round(shift?.dy ?? 0), [generated[4]]: round(shift?.shiftM ?? 0), [generated[5]]: shift?.flag ?? "" };
+  }) };
+}
+function textValue(value: unknown) {
+  return value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
 export function geojsonText(plots: Plot[], shifts: PlotShift[], crs: Crs) {
   const moved = shiftedPlots(plots, shifts);
-  const byId = new Map(shifts.map((shift) => [shift.id, shift]));
-  const features = moved.map((plot) => {
-    const shift = byId.get(plot.id);
-    return {
-      type: "Feature",
-      properties: {
-        ...plot.properties,
-        plot_id: plot.id,
-        row: shift?.row ?? "",
-        dx: round(shift?.dx ?? 0),
-        dy: round(shift?.dy ?? 0),
-        shift_m: round(shift?.shiftM ?? 0),
-        flag: shift?.flag ?? "",
-      },
-      geometry: { type: "Polygon", coordinates: plot.rings },
-    };
-  });
+  const { rows } = exportRows(moved, shifts);
+  const features = moved.map((plot, index) => ({ type: "Feature", properties: rows[index], geometry: { type: "Polygon", coordinates: plot.rings } }));
   return JSON.stringify(
     {
       type: "FeatureCollection",
@@ -45,12 +50,9 @@ export function geojsonText(plots: Plot[], shifts: PlotShift[], crs: Crs) {
   );
 }
 
-export function csvText(shifts: PlotShift[]) {
-  const lines = ["plot_id,row,dx,dy,shift_m,flag"];
-  for (const shift of shifts) {
-    lines.push([csv(shift.id), shift.row, round(shift.dx), round(shift.dy), round(shift.shiftM), csv(shift.flag)].join(","));
-  }
-  return lines.join("\n");
+export function csvText(shifts: PlotShift[], plots: Plot[] = shifts.map((shift) => ({ id: shift.id, rings: [] }))) {
+  const { names, rows } = exportRows(plots, shifts);
+  return [names.map(csv).join(","), ...rows.map((row) => names.map((name) => csv(textValue(row[name]))).join(","))].join("\n");
 }
 
 export function summaryText(shifts: PlotShift[], method: ChmMethod) {
@@ -97,7 +99,7 @@ export async function shapefileZip(plots: Plot[], shifts: PlotShift[], crs: Crs)
   });
   const shp = writeShp(records.map((record) => record.ring));
   const shx = writeShx(records.map((record) => record.ring));
-  const dbf = writeDbf(records);
+  const dbf = writeDbf(exportRows(moved, shifts));
   const prj = crs.wkt || (crs.epsg ? `EPSG:${crs.epsg}` : "LOCAL_CS[\"Unknown\"]");
   const zip = new JSZip();
   zip.file("plots_recentered.shp", shp);
@@ -105,6 +107,9 @@ export async function shapefileZip(plots: Plot[], shifts: PlotShift[], crs: Crs)
   zip.file("plots_recentered.dbf", dbf);
   zip.file("plots_recentered.prj", prj);
   zip.file("plots_recentered.cpg", "UTF-8");
+  // DBF limits field names to ten bytes and text values to 254 bytes.
+  // Keep the full names and values alongside the shapefile.
+  zip.file("plots_recentered_attributes.csv", csvText(shifts, plots));
   return zip.generateAsync({ type: "blob" });
 }
 
@@ -179,46 +184,35 @@ function polygonRecord(ring: number[][], number: number) {
   return record;
 }
 
-function writeDbf(records: { id: string; row: number; dx: number; dy: number; shift: number; flag: string }[]) {
-  const fields = [
-    { name: "PLOT_ID", type: "C", size: 32, dec: 0 },
-    { name: "ROW", type: "N", size: 8, dec: 0 },
-    { name: "DX", type: "N", size: 12, dec: 3 },
-    { name: "DY", type: "N", size: 12, dec: 3 },
-    { name: "SHIFT_M", type: "N", size: 12, dec: 3 },
-    { name: "FLAG", type: "C", size: 64, dec: 0 },
-  ];
+function writeDbf(data: { names: string[]; rows: Record<string, unknown>[] }) {
+  const used = new Set<string>();
+  const fields = data.names.map((source) => {
+    const base = source.replace(/[^A-Za-z0-9_]/g, "_") || "field";
+    let name = base.slice(0, 10), suffix = 1;
+    while (used.has(name.toLowerCase())) { const tail = String(suffix++); name = base.slice(0, 10 - tail.length) + tail; }
+    used.add(name.toLowerCase());
+    const values = data.rows.map((row) => row[source]);
+    const numeric = values.every((v) => v == null || v === "" || (typeof v === "number" && Number.isFinite(v)));
+    const size = Math.min(254, Math.max(1, ...values.map((v) => Buffer.byteLength(textValue(v), "utf8")), numeric ? 20 : 1));
+    return { source, name, type: numeric ? "N" : "C", size, dec: numeric ? Math.min(8, Math.max(0, ...values.map((v) => (String(v).split(".")[1] ?? "").length))) : 0 };
+  });
   const headerLength = 32 + fields.length * 32 + 1;
   const recordLength = 1 + fields.reduce((sum, field) => sum + field.size, 0);
-  const file = Buffer.alloc(headerLength + records.length * recordLength + 1);
-  file[0] = 0x03;
-  const now = new Date();
-  file[1] = now.getFullYear() - 1900;
-  file[2] = now.getMonth() + 1;
-  file[3] = now.getDate();
-  file.writeUInt32LE(records.length, 4);
-  file.writeUInt16LE(headerLength, 8);
-  file.writeUInt16LE(recordLength, 10);
-  file[29] = 0x57;
-  fields.forEach((field, index) => {
-    const offset = 32 + index * 32;
-    file.write(field.name, offset, "ascii");
-    file.write(field.type, offset + 11, "ascii");
-    file[offset + 16] = field.size;
-    file[offset + 17] = field.dec;
-  });
+  const file = Buffer.alloc(headerLength + data.rows.length * recordLength + 1, 0);
+  file[0] = 3;
+  const now = new Date(); file[1] = now.getFullYear() - 1900; file[2] = now.getMonth() + 1; file[3] = now.getDate();
+  file.writeUInt32LE(data.rows.length, 4); file.writeUInt16LE(headerLength, 8); file.writeUInt16LE(recordLength, 10);
+  fields.forEach((field, index) => { const offset = 32 + index * 32; file.write(field.name, offset, "ascii"); file.write(field.type, offset + 11, "ascii"); file[offset + 16] = field.size; file[offset + 17] = field.dec; });
   file[headerLength - 1] = 0x0d;
-  records.forEach((record, index) => {
-    const offset = headerLength + index * recordLength;
-    file[offset] = 0x20;
-    const values = [record.id, String(record.row), record.dx.toFixed(3), record.dy.toFixed(3), record.shift.toFixed(3), record.flag];
-    let cursor = offset + 1;
-    fields.forEach((field, fieldIndex) => {
-      const text = values[fieldIndex].slice(0, field.size);
-      if (field.type === "N") file.write(text.padStart(field.size, " "), cursor, "ascii");
-      else file.write(text.padEnd(field.size, " "), cursor, "ascii");
+  data.rows.forEach((row, index) => {
+    let cursor = headerLength + index * recordLength; file[cursor++] = 0x20;
+    for (const field of fields) {
+      file.fill(0x20, cursor, cursor + field.size);
+      const value = textValue(row[field.source]);
+      const bytes = Buffer.from(value, "utf8");
+      bytes.copy(file, cursor + (field.type === "N" ? Math.max(0, field.size - bytes.length) : 0), 0, field.size);
       cursor += field.size;
-    });
+    }
   });
   file[file.length - 1] = 0x1a;
   return file;
@@ -246,31 +240,32 @@ export async function geopackageBlob(plots: Plot[], shifts: PlotShift[], crs: Cr
     min_x DOUBLE, min_y DOUBLE, max_x DOUBLE, max_y DOUBLE, srs_id INTEGER)`);
   db.run(`CREATE TABLE gpkg_geometry_columns (
     table_name TEXT, column_name TEXT, geometry_type_name TEXT, srs_id INTEGER, z TINYINT, m TINYINT)`);
-  db.run(`CREATE TABLE plots (
-    fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, plot_id TEXT, row INTEGER,
-    dx DOUBLE, dy DOUBLE, shift_m DOUBLE, flag TEXT)`);
   const moved = shiftedPlots(plots, shifts);
-  const byId = new Map(shifts.map((shift) => [shift.id, shift]));
+  const attributes = exportRows(moved, shifts);
+  const used = new Set(attributes.names.map((name) => name.toLowerCase()));
+  const reserved = (base: string) => { let name = base; while (used.has(name.toLowerCase())) name = `parcel_${name}`; used.add(name.toLowerCase()); return name; };
+  const fid = reserved("fid"), geom = reserved("geom");
+  const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+  db.run(`CREATE TABLE plots (${quote(fid)} INTEGER PRIMARY KEY AUTOINCREMENT, ${quote(geom)} BLOB, ${attributes.names.map((name) => `${quote(name)}`).join(", ")})`);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  const insert = db.prepare("INSERT INTO plots (geom, plot_id, row, dx, dy, shift_m, flag) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  for (const plot of moved) {
-    const shift = byId.get(plot.id);
+  const insert = db.prepare(`INSERT INTO plots (${[geom, ...attributes.names].map(quote).join(", ")}) VALUES (${[geom, ...attributes.names].map(() => "?").join(", ")})`);
+  for (const [index, plot] of moved.entries()) {
     for (const [x, y] of plot.rings[0]) {
       minX = Math.min(minX, x);
       minY = Math.min(minY, y);
       maxX = Math.max(maxX, x);
       maxY = Math.max(maxY, y);
     }
-    insert.run([gpkgPolygon(plot.rings, epsg || 0), plot.id, shift?.row ?? 0, shift?.dx ?? 0, shift?.dy ?? 0, shift?.shiftM ?? 0, shift?.flag ?? ""]);
+    insert.run([gpkgPolygon(plot.rings, epsg || 0), ...attributes.names.map((name) => { const value = attributes.rows[index][name]; return value == null ? null : typeof value === "number" || typeof value === "string" || value instanceof Uint8Array ? value : textValue(value); })]);
   }
   insert.free();
   db.run(
     `INSERT INTO gpkg_contents VALUES ('plots', 'features', 'plots', 'recentered plots', datetime('now'), ${minX}, ${minY}, ${maxX}, ${maxY}, ${epsg || 0})`,
   );
-  db.run(`INSERT INTO gpkg_geometry_columns VALUES ('plots', 'geom', 'POLYGON', ${epsg || 0}, 0, 0)`);
+  db.run(`INSERT INTO gpkg_geometry_columns VALUES ('plots', '${geom.replaceAll("'", "''")}', 'POLYGON', ${epsg || 0}, 0, 0)`);
   const bytes = db.export();
   db.close();
   return new Blob([Uint8Array.from(bytes)], { type: "application/geopackage+sqlite3" });
