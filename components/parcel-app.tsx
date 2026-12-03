@@ -1,17 +1,20 @@
 "use client";
 
-import { Layers, Minus, Plus } from "lucide-react";
+import { Info, Layers, Minus, Plus } from "lucide-react";
 import proj4 from "proj4";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast, Toaster } from "sonner";
 import { LanguageToggle, useDocumentLanguage, useFill, useT } from "@/components/locale";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
 import { Button } from "@/components/ui/button";
 import { describeBands, type BandRoles, type OrthoBands } from "@/lib/bands";
 import { bundleShapefile, parseBoundary, reprojectGeoJson } from "@/lib/boundary";
-import { readRasterInfo } from "@/lib/raster";
+import { readRasterInfo, type RasterInfo } from "@/lib/raster";
+import { suggestedParameters } from "@/lib/suggestions";
+import { PARAMETER_HELP } from "@/lib/parameter-help";
 import { cn } from "@/lib/cn";
-import type { Crs } from "@/lib/crs";
+import { sameCrs, type Crs } from "@/lib/crs";
 import { csvText, geopackageBlob, geojsonText, shapefileZip, summaryText } from "@/lib/export";
 import type { RunResult } from "@/lib/pipeline";
 import { DEFAULT_PARAMS, type Params, type Plot, type WarningCode } from "@/lib/types";
@@ -43,6 +46,11 @@ export function ParcelApp() {
   const [chmFile, setChmFile] = useState<File | null>(null);
   const [dtmFile, setDtmFile] = useState<File | null>(null);
   const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
+  const [rasterInfo, setRasterInfo] = useState<RasterInfo | null>(null);
+  const [inputImage, setInputImage] = useState<MapImage | null>(null);
+  const [showOriginal, setShowOriginal] = useState(true);
+  const [showShifted, setShowShifted] = useState(true);
+  const [edited, setEdited] = useState<Set<keyof Params>>(new Set());
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
   const [result, setResult] = useState<RunResult | null>(null);
@@ -54,6 +62,7 @@ export function ParcelApp() {
 
   async function chooseBoundary(file: File | null) {
     setBoundaryFile(file);
+    setParsed(null);
     setResult(null);
     if (!file) {
       setParsed(null);
@@ -78,10 +87,13 @@ export function ParcelApp() {
 
   async function chooseOrtho(file: File | null) {
     setRgbFile(file);
+    setInputImage(null);
     setBandInfo(null);
+    setRasterInfo(null);
     if (!file) return;
     try {
-      const info = await describeBands(file);
+      const [info, raster] = await Promise.all([describeBands(file), readRasterInfo(file)]);
+      setRasterInfo(raster);
       setBandInfo(info);
       setBandPick(info.roles ?? { red: -1, green: -1, blue: -1 });
       if (boundaryFile) {
@@ -94,6 +106,14 @@ export function ParcelApp() {
       toast.error(t(error instanceof Error ? error.message : "The run failed."));
     }
   }
+
+  const suggestions = useMemo(() => parsed && rasterInfo && !parsed.crs.geographic && sameCrs(parsed.crs, rasterInfo.crs) ? suggestedParameters(parsed.plots, rasterInfo) : null, [parsed, rasterInfo]);
+  useEffect(() => {
+    if (!suggestions) return;
+    // Keep manual edits while updating automatic suggestions.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setParams((current) => { const next = { ...current }; for (const [key, value] of Object.entries(suggestions)) if (!edited.has(key as keyof Params)) (next as unknown as Record<string, unknown>)[key] = value; return next; });
+  }, [suggestions, edited]);
 
   const original = useMemo(() => toFeatures(parsed?.plots ?? null, parsed?.crs ?? null, null), [parsed]);
   const shifted = useMemo(() => {
@@ -109,7 +129,23 @@ export function ParcelApp() {
     return toFeatures(moved, result.boundary.crs, result.shifts);
   }, [result]);
 
-  const image = useMemo(() => previewImage(result), [result]);
+  useEffect(() => {
+    if (!rgbFile || !rasterInfo?.crs.proj4 || !bandInfo) return;
+    const roles = bandInfo.kind === "multi" ? bandPick : { red: 0, green: 1, blue: 2 };
+    if ([roles.red, roles.green, roles.blue].some((n) => n < 0)) return;
+    const worker = new Worker(new URL("../workers/preview.worker.ts", import.meta.url));
+    worker.onmessage = (event: MessageEvent<{ width: number; height: number; rgba: Uint8ClampedArray; error?: string }>) => {
+      if (event.data.error) { toast.error(event.data.error); return; }
+      const canvas = document.createElement("canvas"); canvas.width = event.data.width; canvas.height = event.data.height;
+      const ctx = canvas.getContext("2d"); if (!ctx) return;
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(event.data.rgba), canvas.width, canvas.height), 0, 0);
+      const project = (x: number, y: number) => proj4(rasterInfo.crs.proj4 as string, "WGS84", [x, y]) as [number, number];
+      setInputImage({ url: canvas.toDataURL("image/png"), coordinates: [project(rasterInfo.minX, rasterInfo.maxY), project(rasterInfo.maxX, rasterInfo.maxY), project(rasterInfo.maxX, rasterInfo.minY), project(rasterInfo.minX, rasterInfo.minY)] });
+    };
+    worker.postMessage({ file: rgbFile, bands: [roles.red, roles.green, roles.blue], multi: bandInfo.kind === "multi" });
+    return () => worker.terminate();
+  }, [rgbFile, rasterInfo, bandInfo, bandPick]);
+  const image = inputImage ?? previewImage(result);
 
   async function run() {
     if (!boundaryFile || !rgbFile || !dsmFile) {
@@ -174,7 +210,7 @@ export function ParcelApp() {
   return (
     <main className="relative h-dvh">
       <Toaster theme="light" position="top-center" />
-      <MapCanvas basemap={basemap} original={original} shifted={shifted} image={image} zoom={zoom} />
+      <MapCanvas basemap={basemap} original={showOriginal ? original : null} shifted={showShifted ? shifted : null} image={image} zoom={zoom} />
       <div className="map-chrome">
         <div className="glass pointer-events-auto flex items-center gap-3 rounded-2xl px-3 py-2">
           <div className="min-w-0">
@@ -228,17 +264,17 @@ export function ParcelApp() {
             <div className="grid grid-cols-2 gap-2">
               {PARAM_FIELDS.map((field) => (
                 <label key={field.key} className="field">
-                  <span>{t(field.label)}</span>
+                  <span className="flex items-center">{t(field.label)}<ParameterInfo text={t(PARAMETER_HELP[field.key])} />{suggestions && field.key in suggestions && !edited.has(field.key) ? <span className="text-[10px]">{t("Auto")}</span> : null}</span>
                   <input
                     type="number"
                     step={field.step}
                     value={params[field.key]}
-                    onChange={(event) => setParams((current) => ({ ...current, [field.key]: Number(event.target.value) }))}
+                    onChange={(event) => { setEdited((current) => new Set(current).add(field.key)); setParams((current) => ({ ...current, [field.key]: Number(event.target.value) })); }}
                   />
                 </label>
               ))}
               <label className="field col-span-2">
-                <span>{t("Rows, optional")}</span>
+                <span className="flex items-center">{t("Rows, optional")}<ParameterInfo text={t(PARAMETER_HELP.rows)} /></span>
                 <input
                   type="text"
                   placeholder={t("1-4, 8")}
@@ -247,6 +283,7 @@ export function ParcelApp() {
                 />
               </label>
             </div>
+            {suggestions ? <button type="button" className="mt-2 text-xs text-blue" onClick={() => { setEdited(new Set()); setParams((current) => ({ ...current, ...suggestions })); }}>{t("Reset to suggested")}</button> : null}
             <Button className="mt-3 w-full" variant="primary" disabled={running} onClick={() => void run()}>
               {running ? t("Running") : t("Run")}
             </Button>
@@ -264,6 +301,10 @@ export function ParcelApp() {
           </div>
           {result ? (
             <div className="border-t border-black/5 px-4 py-3">
+              <div className="mb-2 flex gap-4 text-sm">
+                <label><input type="checkbox" checked={showOriginal} onChange={(event) => setShowOriginal(event.target.checked)} /> {t("Original")}</label>
+                <label><input type="checkbox" checked={showShifted} onChange={(event) => setShowShifted(event.target.checked)} /> {t("Re-centered")}</label>
+              </div>
               <h2 className="text-sm font-medium">{t("Summary")}</h2>
               <p className="mt-1 text-sm">{t(result.method === "chm" ? "Provided CHM" : result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
               <p className="text-sm text-muted">
@@ -321,12 +362,31 @@ export function ParcelApp() {
       ) : null}
       <div className="pointer-events-none absolute bottom-14 left-14 z-20 hidden items-center gap-3 rounded-full bg-white/90 px-3 py-1.5 text-xs text-ink shadow md:flex">
         <span>{t("Original")}</span>
-        <span className="h-0 w-6 border-t border-dashed border-ink" />
+        <span className="h-0 w-6 border-t border-dashed border-amber-500" />
         <span className="text-blue">{t("Re-centered")}</span>
         <span className="h-0.5 w-6 bg-blue" />
       </div>
     </main>
   );
+}
+
+function ParameterInfo({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const pinned = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLSpanElement>(null);
+  const show = () => { const rect = trigger.current?.getBoundingClientRect(); if (rect) setPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 240)), top: rect.bottom + 2 }); setOpen(true); };
+  const close = () => { if (!pinned.current) setOpen(false); };
+  useEffect(() => {
+    const outside = (event: PointerEvent) => { if (pinned.current && !trigger.current?.contains(event.target as Node) && !popup.current?.contains(event.target as Node)) { pinned.current = false; setOpen(false); } };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, []);
+  return <span className="inline-flex">
+    <button ref={trigger} type="button" aria-label={text} aria-expanded={open} className="grid h-8 w-7 shrink-0 place-items-center rounded-full text-muted" onMouseEnter={show} onMouseLeave={close} onFocus={show} onBlur={close} onKeyDown={(event) => { if (event.key === "Escape") { pinned.current = false; setOpen(false); } }} onClick={(event) => { event.preventDefault(); pinned.current = !pinned.current; if (pinned.current) show(); else setOpen(false); }}><Info className="h-3.5 w-3.5" aria-hidden /></button>
+    {open ? createPortal(<span ref={popup} role="tooltip" style={{ left: position.left, top: position.top }} className="fixed z-50 w-max max-w-[16rem] rounded-lg bg-white px-2 py-1 text-xs leading-snug text-ink shadow">{text}</span>, document.body) : null}
+  </span>;
 }
 
 function BandPicker({

@@ -24,6 +24,20 @@ export function subscribeLocale(listener: () => void) {
 
 /** English source text to Latin American Spanish. Product names stay as written. */
 export const ES: Record<string, string> = {
+  "Auto": "Automático",
+  "Reset to suggested": "Restablecer sugerencias",
+  "Sets the working pixel size. Lower it for finer detail; raise it to process faster.": "Define el tamaño del píxel de trabajo. Redúcelo para obtener más detalle; auméntalo para procesar más rápido.",
+  "Sets how far Parcel searches for a plot. Raise it for larger offsets; lower it to avoid nearby plots.": "Define hasta dónde busca Parcel una parcela. Auméntalo para desplazamientos mayores; redúcelo para evitar parcelas cercanas.",
+  "Sets the width of the area around each plot used as background. Raise it for wider gaps; lower it for narrow gaps.": "Define el ancho del área alrededor de cada parcela que se usa como fondo. Auméntalo para espacios anchos; redúcelo para espacios estrechos.",
+  "Sets how far the search area extends around each plot. Raise it for larger offsets; lower it when plots are close.": "Define cuánto se extiende el área de búsqueda alrededor de cada parcela. Auméntalo para desplazamientos mayores; redúcelo cuando las parcelas estén cerca.",
+  "Sets the window used to find plot edges. Raise it for broader edges; lower it for finer detail.": "Define la ventana para encontrar los bordes de las parcelas. Auméntala para bordes más anchos; redúcela para obtener más detalle.",
+  "Sets how much plot width may vary during fitting. Raise it for irregular plots; lower it to keep widths consistent.": "Define cuánto puede variar el ancho de las parcelas durante el ajuste. Auméntalo para parcelas irregulares; redúcelo para mantener anchos uniformes.",
+  "Sets the minimum contrast needed to accept an edge. Raise it to reject weak edges; lower it when plants and soil look similar.": "Define el contraste mínimo para aceptar un borde. Auméntalo para rechazar bordes débiles; redúcelo cuando las plantas y el suelo se vean similares.",
+  "Limits movement along the plot row. Raise it for larger expected shifts; lower it to keep plots closer to their starting positions.": "Limita el movimiento a lo largo de la fila. Auméntalo si esperas desplazamientos mayores; redúcelo para mantener las parcelas cerca de sus posiciones iniciales.",
+  "Limits movement across the plot row. Raise it for larger expected shifts; lower it to keep plots closer to their starting positions.": "Limita el movimiento a través de la fila. Auméntalo si esperas desplazamientos mayores; redúcelo para mantener las parcelas cerca de sus posiciones iniciales.",
+  "Sets how much a plot may differ from its neighbors. Raise it for uneven shifts; lower it for more consistent rows.": "Define cuánto puede diferir una parcela de sus vecinas. Auméntalo para desplazamientos desiguales; redúcelo para obtener filas más uniformes.",
+  "Limits the run to the rows listed here. Leave it empty to process every row.": "Limita la ejecución a las filas indicadas aquí. Déjalo vacío para procesar todas las filas.",
+
   Language: "Idioma",
   Parcel: "Parcel",
   "Re-center plot boundaries on the orthomosaic.": "Vuelve a centrar los límites de las parcelas sobre el ortomosaico.",
