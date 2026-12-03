@@ -51,7 +51,7 @@ export function MapCanvas({
       setFallback(true);
       return;
     }
-    map.on("load", () => applyData(map, dataRef.current));
+    map.on("load", () => { applyData(map, dataRef.current); const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(dataRef.current.image); if (bounds) map.fitBounds(bounds, { padding: 48, duration: 0, maxZoom: 20 }); });
     mapRef.current = map;
     return () => {
       map.remove();
@@ -70,11 +70,11 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map?.isStyleLoaded() || !map.getSource("original")) return;
+    if (!map || !map.getSource("original")) return;
     (map.getSource("original") as GeoJSONSource).setData(original ?? empty());
     (map.getSource("shifted") as GeoJSONSource).setData(shifted ?? empty());
     syncImage(map, image);
-    const bounds = boundsOf(shifted ?? original);
+    const bounds = boundsOf(shifted ?? original) ?? imageBounds(image);
     if (bounds) map.fitBounds(bounds, { padding: 48, duration: 400, maxZoom: 20 });
   }, [original, shifted, image]);
 
@@ -90,11 +90,11 @@ export function MapCanvas({
     mapRef.current.zoomTo(mapRef.current.getZoom() + zoom.dir, { duration: 200 });
   }, [zoom, fallback]);
 
-  return fallback ? <FallbackMap original={original} shifted={shifted} image={image} zoom={fallbackZoom} /> : <div ref={node} className="map-root absolute inset-0" />;
+  return fallback ? <FallbackMap original={original} shifted={shifted} image={image} zoom={fallbackZoom} /> : <div ref={node} className="map-root" style={{ position: "absolute", inset: 0 }} />;
 }
 
 function FallbackMap({ original, shifted, image, zoom }: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null; zoom: number }) {
-  const bounds = boundsOf(shifted ?? original);
+  const bounds = boundsOf(shifted ?? original) ?? imageBounds(image);
   if (!bounds) return <div className="map-root absolute inset-0" />;
   const [[west, south], [east, north]] = bounds;
   const pad = Math.max(east - west, north - south, 0.00001) * 0.15;
@@ -102,12 +102,18 @@ function FallbackMap({ original, shifted, image, zoom }: { original: GeoJSON.Fea
   const x = (west + east - width) / 2, y = (-north - south - height) / 2;
   const paths = (data: GeoJSON.FeatureCollection | null) => data?.features.flatMap((feature, index) => {
     if (feature.geometry?.type !== "Polygon") return [];
-    return feature.geometry.coordinates.map((ring, i) => <path key={`${index}-${i}`} d={ring.map(([lon, lat], n) => `${n ? "L" : "M"}${lon} ${-lat}`).join(" ") + " Z"} fill="none" stroke={data === shifted ? "#0071e3" : "white"} strokeWidth={width / 500} />);
+    return feature.geometry.coordinates.map((ring, i) => <path key={`${index}-${i}`} d={ring.map(([lon, lat], n) => `${n ? "L" : "M"}${lon} ${-lat}`).join(" ") + " Z"} fill="none" stroke={data === shifted ? "#0071e3" : "#f59e0b"} strokeWidth={width / 500} />);
   });
   return <svg className="map-root absolute inset-0 h-full w-full" viewBox={`${x} ${y} ${width} ${height}`} preserveAspectRatio="xMidYMid meet">
     {image ? <image href={image.url} x={image.coordinates[0][0]} y={-image.coordinates[0][1]} width={image.coordinates[1][0] - image.coordinates[0][0]} height={image.coordinates[0][1] - image.coordinates[3][1]} preserveAspectRatio="none" /> : null}
     {paths(original)}{paths(shifted)}
   </svg>;
+}
+
+function imageBounds(image: MapImage | null): [[number, number], [number, number]] | null {
+  if (!image) return null;
+  const xs = image.coordinates.map((p) => p[0]), ys = image.coordinates.map((p) => p[1]);
+  return [[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]];
 }
 
 function empty(): GeoJSON.FeatureCollection {
@@ -125,13 +131,13 @@ function applyData(
       id: "original-line",
       type: "line",
       source: "original",
-      paint: { "line-color": "#ffffff", "line-width": 1.5, "line-dasharray": [2, 1.4] },
+      paint: { "line-color": "#f59e0b", "line-width": 1.5, "line-dasharray": [2, 1.4] },
     });
     map.addLayer({
       id: "shifted-line",
       type: "line",
       source: "shifted",
-      paint: { "line-color": ["case", ["==", ["get", "ok"], 1], "#0071e3", "#b45309"], "line-width": 2 },
+      paint: { "line-color": "#0071e3", "line-width": 2 },
     });
   } else {
     (map.getSource("original") as GeoJSONSource).setData(data.original ?? empty());
@@ -141,7 +147,6 @@ function applyData(
 }
 
 function syncImage(map: Map, image: MapImage | null) {
-  if (!map.isStyleLoaded()) return;
   if (map.getLayer("ortho")) map.removeLayer("ortho");
   if (map.getSource("ortho")) map.removeSource("ortho");
   if (!image) return;
