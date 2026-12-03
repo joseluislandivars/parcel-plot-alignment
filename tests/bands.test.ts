@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { vegetationIndex } from "@/lib/v3";
 import { describeBands, roleOfName, rolesFromNames } from "@/lib/bands";
 import { stretchToBytes } from "@/lib/stretch";
 import { rgbaTile, writeGeotiff } from "@/tests/tiff-fixture";
@@ -49,4 +50,12 @@ describe("stretch", () => {
     expect(Math.max(...a[2])).toBeLessThanOrEqual(250);
     for (let band = 0; band < 3; band++) expect(Array.from(a[band])).toEqual(Array.from(b[band]));
   });
+});
+
+it("uses the chosen NIR, red and red-edge planes for vegetation indices", () => {
+  const nir = new Float32Array([8, 4]);
+  const red = new Float32Array([2, 4]);
+  const rededge = new Float32Array([4, 2]);
+  expect(Array.from(vegetationIndex(nir, red))).toEqual([0.6, 0]);
+  expect(Array.from(vegetationIndex(nir, rededge))).toEqual([1 / 3, 1 / 3]);
 });

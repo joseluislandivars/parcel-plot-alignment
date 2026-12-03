@@ -24,6 +24,7 @@ export type RecenterOutput = {
 export function recenterField(input: {
   plots: Plot[];
   rgb: Rgb;
+  spectral?: { nir: Float32Array; red: Float32Array; rededge: Float32Array | null } | null;
   dsm: Float32Array;
   chm?: Float32Array | null;
   dtm: Float32Array | null;
@@ -40,6 +41,7 @@ export function recenterField(input: {
   const fitted = fitV3({
     plots: withRowCol(input.plots),
     rgb: input.rgb,
+    spectral: input.spectral,
     dsm: input.dsm,
     chm: input.chm,
     dtm: input.dtm,

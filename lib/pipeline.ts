@@ -67,6 +67,12 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
       rgbPlanes[Math.min(2, rgbPlanes.length - 1)] ?? rgbPlanes[0],
     ];
   }
+  const roles = input.bands ?? ortho.roles;
+  const spectral = roles?.nir != null ? {
+    nir: ((await sampleRaster(input.rgb, grid, [roles.nir], false, { maskAlpha: true })) as Float32Array[])[0],
+    red: ((await sampleRaster(input.rgb, grid, [roles.red], false, { maskAlpha: true })) as Float32Array[])[0],
+    rededge: roles.rededge != null ? ((await sampleRaster(input.rgb, grid, [roles.rededge], false, { maskAlpha: true })) as Float32Array[])[0] : null,
+  } : null;
   progress(48, "Reading the DSM");
   const dsm = ((await sampleRaster(input.dsm, grid, [0], false)) as Float32Array[])[0];
   let dtm: Float32Array | null = null;
@@ -77,6 +83,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
   const result = recenterField({
     plots: boundary.plots,
     rgb,
+    spectral,
     dsm,
     chm: input.chm ? ((await sampleRaster(input.chm, grid, [0], false)) as Float32Array[])[0] : null,
     dtm,

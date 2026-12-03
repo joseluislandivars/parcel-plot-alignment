@@ -31,6 +31,7 @@ export function withRowCol(plots: Plot[]): Plot[] {
 export function fitV3(input: {
   plots: Plot[];
   rgb: Rgb;
+  spectral?: { nir: Float32Array; red: Float32Array; rededge: Float32Array | null } | null;
   alpha?: Uint8Array | null;
   dsm: Float32Array;
   chm?: Float32Array | null;
@@ -87,7 +88,7 @@ export function fitV3(input: {
   if (!chm) chm = clip(chmFb, -0.2, 2);
   else chm = clip(chm, -0.2, 2);
 
-  const feature = plantFeature(r, g, b, valid, chm, plots, grid);
+  const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
   const shifts = stageFit(feature.f, plots, grid, params);
   return { shifts, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
 }
@@ -210,7 +211,14 @@ function planeFit(z: Float64Array, dtr: Float64Array, yy: number[], xx: number[]
   return { a: coef[0], b: coef[1], c: coef[2], iqr: q3 - q1 };
 }
 
-function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: Uint8Array, chm: Float64Array, plots: Plot[], grid: Grid) {
+export function vegetationIndex(nir: Float32Array, band: Float32Array) {
+  return Float64Array.from(band, (value, i) => {
+    const n = nir[i];
+    return Number.isFinite(n) && Number.isFinite(value) && Math.abs(n + value) > 1e-12 ? (n - value) / (n + value) : NaN;
+  });
+}
+
+function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: Uint8Array, chm: Float64Array, plots: Plot[], grid: Grid, spectral?: { nir: Float32Array; red: Float32Array; rededge: Float32Array | null } | null) {
   const n = r.length;
   const { H, W, res } = { H: grid.height, W: grid.width, res: grid.res };
   const bright = new Float64Array(n);
@@ -274,10 +282,14 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
   for (let i = 0; i < n; i++) if (valid[i]) Pp[i] = proba(standardize(i));
   const zChm = zscoreMasked(chm, valid);
   const zPp = zscoreMasked(Pp, valid);
+  const indices = spectral ? [spectral.red, ...(spectral.rededge ? [spectral.rededge] : [])].map((band) => {
+    const index = vegetationIndex(spectral.nir, band);
+    return zscoreMasked(index, valid);
+  }) : [];
   const f = new Float64Array(n);
   const finite: number[] = [];
   for (let i = 0; i < n; i++) {
-    const value = zChm[i] + 0.5 * zPp[i];
+    const value = zChm[i] + 0.5 * zPp[i] + indices.reduce((sum, index) => sum + (Number.isFinite(index[i]) ? 0.25 * index[i] : 0), 0);
     f[i] = Number.isFinite(value) ? value : NaN;
     if (Number.isFinite(f[i])) finite.push(f[i]);
   }
