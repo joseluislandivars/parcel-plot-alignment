@@ -1,6 +1,7 @@
 import { parseBoundary, reprojectGeoJson, type BoundaryFile } from "@/lib/boundary";
 import { assertLayers, parseRows } from "@/lib/checks";
-import { boundsOf } from "@/lib/geometry";
+import { makeGrid } from "@/lib/grid";
+export { makeGrid } from "@/lib/grid";
 import { metresPerUnit } from "@/lib/crs";
 import { describeBands, type BandRoles } from "@/lib/bands";
 import { readRasterInfo, sampleRaster, type RasterInfo } from "@/lib/raster";
@@ -49,7 +50,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     void present;
   }
   const scale = metresPerUnit(rgbInfo.crs.unit || "m");
-  const grid = makeGrid(boundary.plots, input.params.res / scale, (input.params.search + 3) / scale);
+  const grid = makeGrid(boundary.plots, input.params.res / scale, (input.params.search + 3) / scale, scale);
   progress(28, "Reading the orthomosaic");
   const ortho = await describeBands(input.rgb);
   let rgb: [Uint8Array, Uint8Array, Uint8Array];
@@ -104,20 +105,6 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     grid,
     preview: previewOf(rgb, grid),
   };
-}
-
-export function makeGrid(plots: Parameters<typeof boundsOf>[0], res: number, margin: number): Grid {
-  if (!(res > 0)) throw new ParcelError("Resolution has to be greater than zero.");
-  const box = boundsOf(plots);
-  const minX = box.minX - margin;
-  const maxY = box.maxY + margin;
-  const width = Math.ceil((box.maxX + margin - minX) / res);
-  const height = Math.ceil((maxY - (box.minY - margin)) / res);
-  const originX = minX;
-  const originY = maxY;
-  if (width < 2 || height < 2) throw new ParcelError("The plots do not cover any ground.");
-  if (width * height > 70_000_000) throw new ParcelError("The working grid is too large. Use a coarser resolution or a smaller area.");
-  return { originX, originY, res, width, height };
 }
 
 function previewOf(rgb: [Uint8Array, Uint8Array, Uint8Array], grid: Grid) {

@@ -107,7 +107,7 @@ export function ParcelApp() {
     }
   }
 
-  const suggestions = useMemo(() => parsed && rasterInfo && !parsed.crs.geographic && sameCrs(parsed.crs, rasterInfo.crs) ? suggestedParameters(parsed.plots, rasterInfo) : null, [parsed, rasterInfo]);
+  const suggestions = useMemo(() => parsed && rasterInfo && !parsed.crs.geographic && sameCrs(parsed.crs, rasterInfo.crs) ? suggestedParameters(parsed.plots, rasterInfo, params.search) : null, [parsed, rasterInfo, params.search]);
   useEffect(() => {
     if (!suggestions) return;
     // Keep manual edits while updating automatic suggestions.
@@ -165,8 +165,12 @@ export function ParcelApp() {
     setRunning(true);
     setProgress({ pct: 2, label: "Opening the files" });
     setResult(null);
-    worker.onmessage = (event: MessageEvent<{ type: string; pct?: number; label?: string; message?: string; result?: RunResult }>) => {
-      if (event.data.type === "progress" && event.data.label) {
+    worker.onmessage = (event: MessageEvent<{ type: string; pct?: number; label?: string; message?: string; resolution?: number; result?: RunResult }>) => {
+      if (event.data.type === "resolution" && event.data.resolution != null) {
+        const resolution = event.data.resolution;
+        setEdited((current) => new Set(current).add("res"));
+        setParams((current) => ({ ...current, res: resolution }));
+      } else if (event.data.type === "progress" && event.data.label) {
         setProgress({ pct: event.data.pct ?? 0, label: event.data.label });
       } else if (event.data.type === "result" && event.data.result) {
         setResult(event.data.result);

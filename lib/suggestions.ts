@@ -1,3 +1,4 @@
+import { minimumGridResolution } from "@/lib/grid";
 import { centroid } from "@/lib/geometry";
 import { metresPerUnit } from "@/lib/crs";
 import type { RasterInfo } from "@/lib/raster";
@@ -6,7 +7,7 @@ import type { Params, Plot } from "@/lib/types";
 const median = (values: number[]) => { const a = values.filter((v) => Number.isFinite(v) && v > 0).sort((a,b) => a-b); return a.length ? (a[Math.floor((a.length - 1) / 2)] + a[Math.floor(a.length / 2)]) / 2 : 0; };
 const rounded = (n: number) => Number(n.toPrecision(2));
 
-export function suggestedParameters(plots: Plot[], raster: RasterInfo): Partial<Params> {
+export function suggestedParameters(plots: Plot[], raster: RasterInfo, currentSearch?: number): Partial<Params> {
   const scale = metresPerUnit(raster.crs.unit);
   const dimensions = plots.map((plot) => {
     const ring = plot.rings[0];
@@ -33,5 +34,8 @@ export function suggestedParameters(plots: Plot[], raster: RasterInfo): Partial<
   });
   const gap = median(gaps) || width * 0.2;
   // A typical 3 m by 1.5 m plot with a 0.75 m gap yields the existing defaults.
-  return { res: rounded(raster.resX * scale), search: rounded(length * 0.5), ring: rounded(gap * 0.4), expand: rounded(gap * 0.8), edgeWin: rounded(width * (4 / 15)), clampU: rounded(length / 6), clampV: rounded(width * 0.2), nbTol: rounded(gap * 0.2) };
+  const search = rounded(length * 0.5);
+  const minGridRes = minimumGridResolution(plots, ((currentSearch ?? search) + 3) / scale) * scale;
+  const res = Math.max(raster.resX * scale, (raster.resY || raster.resX) * scale, 0.025, minGridRes);
+  return { res, search, ring: rounded(gap * 0.4), expand: rounded(gap * 0.8), edgeWin: rounded(width * (4 / 15)), clampU: rounded(length / 6), clampV: rounded(width * 0.2), nbTol: rounded(gap * 0.2) };
 }
