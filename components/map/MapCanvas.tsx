@@ -1,7 +1,7 @@
 "use client";
 
 import { GeoJSONSource, Map, setWorkerUrl } from "maplibre-gl";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BASEMAPS, type BasemapId } from "@/components/map/basemaps";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -26,6 +26,7 @@ export function MapCanvas({
   zoom: { dir: 1 | -1; n: number } | null;
 }) {
   const node = useRef<HTMLDivElement>(null);
+  const [fallback, setFallback] = useState(false);
   const mapRef = useRef<Map | null>(null);
   const dataRef = useRef({ original, shifted, image });
   useEffect(() => {
@@ -34,13 +35,21 @@ export function MapCanvas({
 
   useEffect(() => {
     if (!node.current || mapRef.current) return;
-    const map = new Map({
+    let map: Map;
+    try {
+      map = new Map({
       container: node.current,
       style: BASEMAPS[basemap],
       center: [-94.1, 30.07],
       zoom: 14,
       attributionControl: { compact: true },
-    });
+      });
+    } catch {
+      // The renderer failed to initialize; switch to the SVG renderer.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setFallback(true);
+      return;
+    }
     map.on("load", () => applyData(map, dataRef.current));
     mapRef.current = map;
     return () => {
@@ -73,7 +82,23 @@ export function MapCanvas({
     mapRef.current.zoomTo(mapRef.current.getZoom() + zoom.dir, { duration: 200 });
   }, [zoom]);
 
-  return <div ref={node} className="map-root absolute inset-0" />;
+  return fallback ? <FallbackMap original={original} shifted={shifted} image={image} /> : <div ref={node} className="map-root absolute inset-0" />;
+}
+
+function FallbackMap({ original, shifted, image }: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null }) {
+  const bounds = boundsOf(shifted ?? original);
+  if (!bounds) return <div className="map-root absolute inset-0" />;
+  const [[west, south], [east, north]] = bounds;
+  const pad = Math.max(east - west, north - south, 0.00001) * 0.15;
+  const x = west - pad, y = -north - pad, width = east - west + 2 * pad, height = north - south + 2 * pad;
+  const paths = (data: GeoJSON.FeatureCollection | null) => data?.features.flatMap((feature, index) => {
+    if (feature.geometry?.type !== "Polygon") return [];
+    return feature.geometry.coordinates.map((ring, i) => <path key={`${index}-${i}`} d={ring.map(([lon, lat], n) => `${n ? "L" : "M"}${lon} ${-lat}`).join(" ") + " Z"} fill="none" stroke={data === shifted ? "#0071e3" : "white"} strokeWidth={width / 500} />);
+  });
+  return <svg className="map-root absolute inset-0 h-full w-full" viewBox={`${x} ${y} ${width} ${height}`} preserveAspectRatio="xMidYMid meet">
+    {image ? <image href={image.url} x={image.coordinates[0][0]} y={-image.coordinates[0][1]} width={image.coordinates[1][0] - image.coordinates[0][0]} height={image.coordinates[0][1] - image.coordinates[3][1]} preserveAspectRatio="none" /> : null}
+    {paths(original)}{paths(shifted)}
+  </svg>;
 }
 
 function empty(): GeoJSON.FeatureCollection {

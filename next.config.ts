@@ -12,6 +12,10 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/:asset(maplibre-gl-worker.mjs|sql-wasm.wasm)",
+        headers: [{ key: "Cache-Control", value: "no-cache, must-revalidate" }],
+      },
+      {
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
