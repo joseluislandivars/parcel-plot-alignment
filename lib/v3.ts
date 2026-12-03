@@ -5,7 +5,7 @@ type Rgb = [Uint8Array, Uint8Array, Uint8Array];
 
 export type V3Result = {
   shifts: PlotShift[];
-  method: "dtm" | "rolling";
+  method: "dtm" | "rolling" | "chm";
   methodDetail: string;
   alleyMedian: number;
   canopyMedian: number;
@@ -33,6 +33,7 @@ export function fitV3(input: {
   rgb: Rgb;
   alpha?: Uint8Array | null;
   dsm: Float32Array;
+  chm?: Float32Array | null;
   dtm: Float32Array | null;
   grid: Grid;
   params: Params;
@@ -58,7 +59,11 @@ export function fitV3(input: {
   let chm: Float64Array | null = null;
   let method: V3Result["method"] = "rolling";
   let methodDetail = "fallback_dsm_minus_p5_3m";
-  if (input.dtm) {
+  if (input.chm) {
+    chm = Float64Array.from(input.chm);
+    method = "chm";
+    methodDetail = "provided_chm";
+  } else if (input.dtm) {
     const dtm = new Float64Array(H * W);
     let overlap = 0;
     let denom = 0;
@@ -426,7 +431,7 @@ function stageFit(f: Float64Array, plots: Plot[], grid: Grid, params: Params): P
       dx,
       dy,
       shiftM: Math.hypot(dx, dy),
-      flag: item.flag.length ? `${item.flag.join(";")};` : "ok",
+      flag: item.flag.length ? item.flag.join(";") : "ok",
     };
   });
 }

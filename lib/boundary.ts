@@ -1,11 +1,10 @@
 import JSZip from "jszip";
+import proj4 from "proj4";
 import shp from "shpjs";
 import initSqlJs, { type Database, type SqlJsStatic } from "sql.js";
 import { crsFromParts, epsgFromWkt, type Crs } from "@/lib/crs";
 import { assertUniqueIds, closed, validatePlot } from "@/lib/geometry";
 import { ParcelError, type Plot } from "@/lib/types";
-
-const ID_KEYS = ["plot_id", "PLOT_ID", "Plot_ID", "plotid", "PlotID", "plot", "Plot", "PLOT", "id", "ID", "Id", "fid", "FID", "OBJECTID", "objectid", "name", "Name", "NAME"];
 
 export type BoundaryFile = {
   plots: Plot[];
@@ -31,6 +30,13 @@ export async function parseBoundary(name: string, data: ArrayBuffer): Promise<Bo
   throw new ParcelError("Use a zipped shapefile, a GeoPackage, or a GeoJSON file.");
 }
 
+/** Bundle locally selected shapefile components for the same parser as a zip. */
+export async function bundleShapefile(files: { name: string; arrayBuffer(): Promise<ArrayBuffer> }[]): Promise<ArrayBuffer> {
+  const zip = new JSZip();
+  for (const file of files) zip.file(file.name, await file.arrayBuffer());
+  return zip.generateAsync({ type: "arraybuffer" });
+}
+
 function fromGeoJson(name: string, json: GeoJson): BoundaryFile {
   const features = collectFeatures(json);
   if (!features.length) throw new ParcelError("No polygon was found in this file.");
@@ -42,6 +48,22 @@ function fromGeoJson(name: string, json: GeoJson): BoundaryFile {
   plots.forEach((plot) => validatePlot(plot, crs.geographic ? 0 : undefined));
   assertUniqueIds(plots);
   return { plots, crs, name };
+}
+
+export function reprojectGeoJson(boundary: BoundaryFile, target: Crs): BoundaryFile {
+  if (!/\.(geojson|json)$/i.test(boundary.name) || boundary.crs.epsg !== 4326) return boundary;
+  try {
+    if (!target.proj4 || target.geographic) throw new Error();
+    const plots = boundary.plots.map((plot) => ({ ...plot, rings: plot.rings.map((ring) => ring.map((point) => {
+      const projected = proj4("WGS84", target.proj4 as string, point);
+      if (!projected.every(Number.isFinite)) throw new Error();
+      return projected;
+    })) }));
+    plots.forEach((plot) => validatePlot(plot));
+    return { ...boundary, plots, crs: target };
+  } catch {
+    throw new ParcelError("Could not reproject the GeoJSON to the orthomosaic coordinate system.");
+  }
 }
 
 function collectFeatures(json: GeoJson) {
@@ -87,6 +109,7 @@ function collectFeatures(json: GeoJson) {
 
 function epsgFromName(name?: string) {
   if (!name) return null;
+  if (/CRS:?84$/i.test(name)) return 4326;
   const match = name.match(/(?:EPSG|epsg)(?:::|\/|:)(\d+)/);
   return match ? Number(match[1]) : null;
 }
@@ -106,7 +129,8 @@ function idText(value: unknown) {
 }
 
 function withIds(features: { rings: number[][][]; props: Record<string, unknown> }[]): Plot[] {
-  const key = ID_KEYS.find((candidate) => {
+  const keys = [...new Set(features.flatMap((feature) => Object.keys(feature.props)))];
+  const key = keys.find((candidate) => {
     const ids = features.map((feature) => idText(feature.props[candidate]));
     return ids.every((id) => id != null) && new Set(ids).size === ids.length;
   });
@@ -115,7 +139,7 @@ function withIds(features: { rings: number[][][]; props: Record<string, unknown>
     if (key && idText(raw) == null) throw new ParcelError("A plot is missing an id.");
     const row = numberProp(feature.props, ["row", "Row", "ROW", "Row name", "row name", "ROW NAME"]);
     const col = numberProp(feature.props, ["col", "Col", "COL", "column", "Column"]);
-    return { id: String(raw), rings: feature.rings, row, col };
+    return { id: String(raw), rings: feature.rings, row, col, properties: { ...feature.props } };
   });
 }
 

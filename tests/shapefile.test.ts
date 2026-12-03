@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
-import { parseBoundary } from "@/lib/boundary";
+import { bundleShapefile, parseBoundary } from "@/lib/boundary";
 import { crsFromParts, epsgFromWkt } from "@/lib/crs";
 import { shapefileZip } from "@/lib/export";
 import type { Plot } from "@/lib/types";
@@ -25,6 +25,18 @@ async function zipped(plots: Plot[], prj: string, epsg: number | null) {
 }
 
 describe("zipped shapefile boundaries", () => {
+  it("uses the same IDs for a zip and its separate component files", async () => {
+    const plots: Plot[] = [{ id: "a", rings: [square(300000, 3300000, 2)] }, { id: "b", rings: [square(300005, 3300000, 2)] }];
+    const data = await zipped(plots, UTM15_WKT, 32615);
+    const zip = await JSZip.loadAsync(data);
+    const files = await Promise.all(Object.values(zip.files).filter((entry) => !entry.dir).map(async (entry) => {
+      const bytes = await entry.async("arraybuffer");
+      return { name: entry.name, arrayBuffer: async () => bytes };
+    }));
+    const combined = await bundleShapefile(files);
+    expect((await parseBoundary("separate.zip", combined)).plots.map((plot) => plot.id)).toEqual((await parseBoundary("original.zip", data)).plots.map((plot) => plot.id));
+  });
+
   it("keeps projected UTM coordinates when the zip has a .prj", async () => {
     const plots: Plot[] = [
       { id: "a", rings: [square(300000, 3300000, 2)] },

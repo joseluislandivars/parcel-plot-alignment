@@ -1,7 +1,7 @@
 import { fromArrayBuffer, fromBlob } from "geotiff";
 
 /** 0-based band numbers in the file. */
-export type BandRoles = { red: number; green: number; blue: number };
+export type BandRoles = { red: number; green: number; blue: number; rededge?: number; nir?: number };
 
 export type OrthoBands = {
   /** "rgb" is an ordinary 8-bit RGB(A) mosaic, read as before. "multi" needs the stretch in lib/stretch.ts. */

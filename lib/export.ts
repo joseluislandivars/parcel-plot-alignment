@@ -22,6 +22,7 @@ export function geojsonText(plots: Plot[], shifts: PlotShift[], crs: Crs) {
     return {
       type: "Feature",
       properties: {
+        ...plot.properties,
         plot_id: plot.id,
         row: shift?.row ?? "",
         dx: round(shift?.dx ?? 0),
@@ -55,7 +56,7 @@ export function csvText(shifts: PlotShift[]) {
 export function summaryText(shifts: PlotShift[], method: ChmMethod) {
   const stats = summaryStats(shifts);
   const lines = [
-    `chm: ${method === "dtm" ? "DSM - DTM, phase correlation and a plane" : "DSM - rolling 5th percentile"}`,
+    `chm: ${method === "chm" ? "Provided CHM" : method === "dtm" ? "DSM - DTM, phase correlation and a plane" : "DSM - rolling 5th percentile"}`,
     `plots: ${stats.plots}`,
     `median_shift_m: ${fmt(stats.median)}`,
     `p95_shift_m: ${fmt(stats.p95)}`,
@@ -75,7 +76,8 @@ function fmt(value: number) {
 }
 
 function csv(value: string) {
-  return /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  const safe = /^[=+\-@\t]/.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
 
 export async function shapefileZip(plots: Plot[], shifts: PlotShift[], crs: Crs) {

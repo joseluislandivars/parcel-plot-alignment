@@ -1,4 +1,4 @@
-import { parseBoundary, type BoundaryFile } from "@/lib/boundary";
+import { parseBoundary, reprojectGeoJson, type BoundaryFile } from "@/lib/boundary";
 import { assertLayers, parseRows } from "@/lib/checks";
 import { boundsOf } from "@/lib/geometry";
 import { metresPerUnit } from "@/lib/crs";
@@ -15,6 +15,7 @@ export type RunInput = {
   /** Multispectral orthomosaics only: which bands are red, green and blue. Found from the band names when omitted. */
   bands?: BandRoles | null;
   dsm: Blob;
+  chm?: Blob | null;
   dtm?: Blob | null;
   params: Params;
 };
@@ -31,13 +32,18 @@ export type RunResult = {
 export async function runParcel(input: RunInput, onProgress?: (pct: number, label: string) => void): Promise<RunResult> {
   const progress = onProgress ?? (() => {});
   progress(4, "Opening the files");
-  const boundary = await parseBoundary(input.boundaryName, input.boundary);
+  let boundary = await parseBoundary(input.boundaryName, input.boundary);
   const rows = parseRows(input.params.rows);
   progress(12, "Checking the layers");
   const rgbInfo = await readRasterInfo(input.rgb);
+  boundary = reprojectGeoJson(boundary, rgbInfo.crs);
   const dsmInfo = await readRasterInfo(input.dsm);
   const dtmInfo = input.dtm ? await readRasterInfo(input.dtm) : null;
   const warnings = assertLayers(boundary.crs, rgbInfo, dsmInfo, dtmInfo, boundary.plots);
+  if (input.chm) {
+    const chmInfo = await readRasterInfo(input.chm);
+    assertLayers(boundary.crs, rgbInfo, chmInfo, null, boundary.plots);
+  }
   if (rows) {
     const present = new Set(boundary.plots.map((_, index) => index));
     void present;
@@ -72,6 +78,7 @@ export async function runParcel(input: RunInput, onProgress?: (pct: number, labe
     plots: boundary.plots,
     rgb,
     dsm,
+    chm: input.chm ? ((await sampleRaster(input.chm, grid, [0], false)) as Float32Array[])[0] : null,
     dtm,
     grid,
     params: input.params,

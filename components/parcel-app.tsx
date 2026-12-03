@@ -8,7 +8,8 @@ import { LanguageToggle, useDocumentLanguage, useFill, useT } from "@/components
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
 import { Button } from "@/components/ui/button";
 import { describeBands, type BandRoles, type OrthoBands } from "@/lib/bands";
-import { parseBoundary } from "@/lib/boundary";
+import { bundleShapefile, parseBoundary, reprojectGeoJson } from "@/lib/boundary";
+import { readRasterInfo } from "@/lib/raster";
 import { cn } from "@/lib/cn";
 import type { Crs } from "@/lib/crs";
 import { csvText, geopackageBlob, geojsonText, shapefileZip, summaryText } from "@/lib/export";
@@ -39,6 +40,7 @@ export function ParcelApp() {
   const [bandInfo, setBandInfo] = useState<OrthoBands | null>(null);
   const [bandPick, setBandPick] = useState<BandRoles>({ red: 2, green: 1, blue: 0 });
   const [dsmFile, setDsmFile] = useState<File | null>(null);
+  const [chmFile, setChmFile] = useState<File | null>(null);
   const [dtmFile, setDtmFile] = useState<File | null>(null);
   const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
   const [running, setRunning] = useState(false);
@@ -58,11 +60,20 @@ export function ParcelApp() {
       return;
     }
     try {
-      setParsed(await parseBoundary(file.name, await file.arrayBuffer()).then((boundary) => ({ plots: boundary.plots, crs: boundary.crs })));
+      const boundary = await parseBoundary(file.name, await file.arrayBuffer());
+      setParsed(rgbFile ? reprojectGeoJson(boundary, (await readRasterInfo(rgbFile)).crs) : boundary);
     } catch (error) {
       setParsed(null);
       toast.error(t(error instanceof Error ? error.message : "The run failed."));
     }
+  }
+
+  async function chooseBoundaryFiles(files: File[]) {
+    if (files.length === 1 && !files[0].name.toLowerCase().endsWith(".shp")) {
+      await chooseBoundary(files[0]);
+      return;
+    }
+    await chooseBoundary(new File([await bundleShapefile(files)], "boundary.zip", { type: "application/zip" }));
   }
 
   async function chooseOrtho(file: File | null) {
@@ -73,8 +84,14 @@ export function ParcelApp() {
       const info = await describeBands(file);
       setBandInfo(info);
       setBandPick(info.guess);
-    } catch {
+      if (boundaryFile) {
+        const boundary = await parseBoundary(boundaryFile.name, await boundaryFile.arrayBuffer());
+        setParsed(reprojectGeoJson(boundary, (await readRasterInfo(file)).crs));
+      }
+    } catch (error) {
       setBandInfo(null);
+      setParsed(null);
+      toast.error(t(error instanceof Error ? error.message : "The run failed."));
     }
   }
 
@@ -136,8 +153,9 @@ export function ParcelApp() {
       boundaryName: boundaryFile.name,
       boundary: await boundaryFile.arrayBuffer(),
       rgb: rgbFile,
-      bands: bandInfo?.kind === "multi" ? bandInfo.roles ?? bandPick : null,
+      bands: bandInfo?.kind === "multi" ? bandPick : null,
       dsm: dsmFile,
+      chm: chmFile,
       dtm: dtmFile,
       params,
     });
@@ -188,10 +206,11 @@ export function ParcelApp() {
             <span className="text-xs text-muted">{t("Files stay in this browser.")}</span>
           </div>
           <div className="flex flex-col gap-2 px-4 py-3">
-            <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFile={(file) => void chooseBoundary(file)} />
+            <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json,.shp,.shx,.dbf,.prj,.cpg" multiple onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
             <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
-            {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={setBandPick} t={t} fillText={fillText} /> : null}
+            {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={setBandPick} t={t} /> : null}
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
+            <FileSlot label={t("CHM, optional")} hint="GeoTIFF" file={chmFile} accept=".tif,.tiff" onFile={setChmFile} />
             <FileSlot label={t("DTM, optional")} hint="GeoTIFF" file={dtmFile} accept=".tif,.tiff" onFile={setDtmFile} />
             <p className="text-[13px] leading-snug text-muted">
               {t("Survey GCPs with RTK GNSS on a tripod. A phone GPS is typically off by meters.")}{" "}
@@ -246,7 +265,7 @@ export function ParcelApp() {
           {result ? (
             <div className="border-t border-black/5 px-4 py-3">
               <h2 className="text-sm font-medium">{t("Summary")}</h2>
-              <p className="mt-1 text-sm">{t(result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
+              <p className="mt-1 text-sm">{t(result.method === "chm" ? "Provided CHM" : result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
               <p className="text-sm text-muted">
                 {fillText("Median shift {m} m", { m: num(medianShift(result)) })}
                 {" · "}
@@ -315,30 +334,19 @@ function BandPicker({
   value,
   onChange,
   t,
-  fillText,
 }: {
   info: OrthoBands;
   value: BandRoles;
   onChange: (value: BandRoles) => void;
   t: (text: string) => string;
-  fillText: (text: string, values: Record<string, string | number>) => string;
 }) {
-  if (info.roles) {
-    return (
-      <p className="text-xs leading-snug text-muted">
-        {fillText("Multispectral. Red is band {r}, green is band {g}, blue is band {b}, from the band names.", {
-          r: info.roles.red + 1,
-          g: info.roles.green + 1,
-          b: info.roles.blue + 1,
-        })}
-      </p>
-    );
-  }
   const options = Array.from({ length: info.count }, (_, index) => ({ index, label: info.names[index] ? `${index + 1} · ${info.names[index]}` : String(index + 1) }));
   const keys: { key: keyof BandRoles; label: string }[] = [
     { key: "red", label: "Red band" },
     { key: "green", label: "Green band" },
     { key: "blue", label: "Blue band" },
+    { key: "rededge", label: "RedEdge band" },
+    { key: "nir", label: "NIR band" },
   ];
   return (
     <div>
@@ -347,7 +355,8 @@ function BandPicker({
         {keys.map(({ key, label }) => (
           <label key={key} className="field">
             <span>{t(label)}</span>
-            <select value={value[key]} onChange={(event) => onChange({ ...value, [key]: Number(event.target.value) })}>
+            <select value={value[key] ?? ""} onChange={(event) => onChange({ ...value, [key]: event.target.value === "" ? undefined : Number(event.target.value) })}>
+              {(key === "nir" || key === "rededge") ? <option value="">{t("Not selected")}</option> : null}
               {options.map((option) => (
                 <option key={option.index} value={option.index}>
                   {option.label}
@@ -376,6 +385,8 @@ function FileSlot({
   file,
   accept,
   onFile,
+  multiple,
+  onFiles,
 }: {
   label: string;
   hint: string;
@@ -383,6 +394,8 @@ function FileSlot({
   file: File | null;
   accept: string;
   onFile: (file: File | null) => void;
+  multiple?: boolean;
+  onFiles?: (files: File[]) => void;
 }) {
   return (
     <div className="file-row">
@@ -395,10 +408,12 @@ function FileSlot({
         <input
           className="sr-only"
           type="file"
+          aria-label={label}
+          multiple={multiple}
           accept={accept}
-          onChange={(event) => onFile(event.target.files?.[0] ?? null)}
+          onChange={(event) => onFiles ? onFiles(Array.from(event.target.files ?? [])) : onFile(event.target.files?.[0] ?? null)}
         />
-        <span className="inline-flex h-8 items-center rounded-full bg-black/5 px-3 text-[13px]">{file ? file.name.slice(0, 18) : "…"}</span>
+        <span className="inline-flex h-8 items-center rounded-full bg-black/5 px-3 text-[13px]">{label}</span>
       </label>
     </div>
   );

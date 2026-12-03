@@ -4,6 +4,7 @@ export type Ring = number[][];
 export type Plot = {
   id: string;
   rings: Ring[];
+  properties?: Record<string, unknown>;
   /** Trial row. Assigned from the boundary when the file has one. */
   row?: number;
   /** Position of the plot along its row. */
@@ -63,7 +64,7 @@ export type PlotShift = {
   flag: string;
 };
 
-export type ChmMethod = "dtm" | "rolling";
+export type ChmMethod = "dtm" | "rolling" | "chm";
 
 export type Grid = {
   originX: number;

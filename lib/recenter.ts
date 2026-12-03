@@ -25,6 +25,7 @@ export function recenterField(input: {
   plots: Plot[];
   rgb: Rgb;
   dsm: Float32Array;
+  chm?: Float32Array | null;
   dtm: Float32Array | null;
   grid: Grid;
   params: Params;
@@ -40,6 +41,7 @@ export function recenterField(input: {
     plots: withRowCol(input.plots),
     rgb: input.rgb,
     dsm: input.dsm,
+    chm: input.chm,
     dtm: input.dtm,
     grid: input.grid,
     params: input.params,
