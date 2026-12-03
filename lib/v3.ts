@@ -1,4 +1,5 @@
 import { centroid, groupRows, pointInRing, rowFrame } from "@/lib/geometry";
+import { acrossLimits, protectPlotShifts } from "@/lib/shift-safety";
 import type { Grid, Params, Plot, PlotShift } from "@/lib/types";
 
 type Rgb = [Uint8Array, Uint8Array, Uint8Array];
@@ -39,9 +40,11 @@ export function fitV3(input: {
   grid: Grid;
   params: Params;
   rowFilter: Set<number> | null;
+  metrePerUnit?: number;
 }): V3Result {
   const { grid, params } = input;
-  const plots = withRowCol(input.plots).filter((plot) => !input.rowFilter || input.rowFilter.has(plot.row ?? 0));
+  const allPlots = withRowCol(input.plots);
+  const plots = allPlots.filter((plot) => !input.rowFilter || input.rowFilter.has(plot.row ?? 0));
   const H = grid.height;
   const W = grid.width;
   const res = grid.res;
@@ -89,7 +92,7 @@ export function fitV3(input: {
   else chm = clip(chm, -0.2, 2);
 
   const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
-  const shifts = stageFit(feature.f, plots, grid, params);
+  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1);
   return { shifts, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
 }
 
@@ -355,7 +358,7 @@ function distanceToEdges(x: number, y: number, edges: (readonly [number[], numbe
   return best;
 }
 
-function stageFit(f: Float64Array, plots: Plot[], grid: Grid, params: Params): PlotShift[] {
+function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number): PlotShift[] {
   const byRow = new Map<number, Plot[]>();
   for (const plot of plots) {
     const row = plot.row ?? 1;
@@ -363,16 +366,26 @@ function stageFit(f: Float64Array, plots: Plot[], grid: Grid, params: Params): P
   }
   const s1 = new Map<string, { dx: number; dy: number }>();
   for (const group of byRow.values()) {
-    const shift = rowShift(f, group, grid, params.search, params.ring);
+    const limits = group.map((plot) => acrossLimits(plot, allPlots, params.clampV / metrePerUnit));
+    const axis = limits[0].axis;
+    // Keep the row search symmetric even when an edge row has neighbors on only one side.
+    const safeAcross = Math.min(...limits.flatMap((limit) => [limit.negative, limit.positive]));
+    const negative = safeAcross, positive = safeAcross;
+    const shift = rowShift(f, group, grid, params.search, params.ring, { axis, negative, positive });
     for (const plot of group) s1.set(plot.id, shift);
   }
+  const rowNumbers = [...new Set(allPlots.map((plot) => plot.row ?? 1))].sort((a, b) => a - b);
   const first = plots.map((plot) => {
+    const group = allPlots.filter((item) => item.row === plot.row);
+    const cols = group.map((item) => item.col ?? 0);
+    const edgeU = group.length > 1 && ((plot.col ?? 0) === Math.min(...cols) || (plot.col ?? 0) === Math.max(...cols));
+    const edgeV = rowNumbers.length > 1 && ((plot.row ?? 1) === rowNumbers[0] || (plot.row ?? 1) === rowNumbers[rowNumbers.length - 1]);
     const moved = translateRings(plot, s1.get(plot.id)?.dx ?? 0, s1.get(plot.id)?.dy ?? 0);
     const axis = plotAxes(moved);
     const prof = profiles(f, grid, axis, params.expand);
-    const fu = stepFit(prof.us, prof.Pu, -axis.L / 2, axis.L / 2, null, params);
-    const fv = stepFit(prof.vs, prof.Pv, -axis.W / 2, axis.W / 2, null, params);
-    return { plot, axis, prof, fu, fv, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
+    const fu = stepFit(prof.us, prof.Pu, -axis.L / 2, axis.L / 2, null, params, edgeU);
+    const fv = stepFit(prof.vs, prof.Pv, -axis.W / 2, axis.W / 2, null, params, edgeV);
+    return { plot, axis, prof, fu, fv, edgeU, edgeV, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
   });
   const bwRow = new Map<number, number>();
   const blRow = new Map<number, number>();
@@ -385,10 +398,10 @@ function stageFit(f: Float64Array, plots: Plot[], grid: Grid, params: Params): P
     const row = item.plot.row ?? 1;
     const bw = bwRow.get(row) ?? NaN;
     const bl = blRow.get(row) ?? NaN;
-    let fu = Number.isFinite(bl) ? stepFit(item.prof.us, item.prof.Pu, -bl / 2, bl / 2, bl, params) : null;
-    let fv = Number.isFinite(bw) ? stepFit(item.prof.vs, item.prof.Pv, -bw / 2, bw / 2, bw, params) : null;
-    fu = fu ?? stepFit(item.prof.us, item.prof.Pu, -item.axis.L / 2, item.axis.L / 2, null, params);
-    fv = fv ?? stepFit(item.prof.vs, item.prof.Pv, -item.axis.W / 2, item.axis.W / 2, null, params);
+    let fu = Number.isFinite(bl) ? stepFit(item.prof.us, item.prof.Pu, -bl / 2, bl / 2, bl, params, item.edgeU) : null;
+    let fv = Number.isFinite(bw) ? stepFit(item.prof.vs, item.prof.Pv, -bw / 2, bw / 2, bw, params, item.edgeV) : null;
+    fu = fu ?? stepFit(item.prof.us, item.prof.Pu, -item.axis.L / 2, item.axis.L / 2, null, params, item.edgeU);
+    fv = fv ?? stepFit(item.prof.vs, item.prof.Pv, -item.axis.W / 2, item.axis.W / 2, null, params, item.edgeV);
     return { ...item, fu, fv, bl, bw };
   });
   const rows = fitted.map((item) => {
@@ -433,7 +446,7 @@ function stageFit(f: Float64Array, plots: Plot[], grid: Grid, params: Params): P
       }
     }
   }
-  return rows.map((item) => {
+  const proposed = rows.map((item) => {
     const base = s1.get(item.plot.id) ?? { dx: 0, dy: 0 };
     const dx = base.dx + item.du * item.axis.ux - item.dv * item.axis.uy;
     const dy = base.dy + item.du * item.axis.uy + item.dv * item.axis.ux;
@@ -446,11 +459,12 @@ function stageFit(f: Float64Array, plots: Plot[], grid: Grid, params: Params): P
       flag: item.flag.length ? item.flag.join(";") : "ok",
     };
   });
+  return protectPlotShifts(allPlots, proposed, params, metrePerUnit);
 }
 
 type Step = { e1: number; e2: number; contrast: number };
 
-function rowShift(f: Float64Array, plots: Plot[], grid: Grid, search: number, ring: number) {
+function rowShift(f: Float64Array, plots: Plot[], grid: Grid, search: number, ring: number, limits: ReturnType<typeof acrossLimits>) {
   const n = Math.round(search / grid.res);
   const bounds = boundsOf(plots);
   const bx0 = bounds.minX - ring - grid.res;
@@ -465,7 +479,7 @@ function rowShift(f: Float64Array, plots: Plot[], grid: Grid, search: number, ri
   if (r0 < 0 || c0 < 0 || r0 + h + 2 * n > grid.height || c0 + w + 2 * n > grid.width) return { dx: 0, dy: 0 };
   const window = crop(f, grid.width, r0, c0, h + 2 * n, w + 2 * n);
   const corr = correlateValid(window, h + 2 * n, w + 2 * n, kernel, h, w);
-  return subpix(corr, 2 * n + 1, 2 * n + 1, grid.res);
+  return subpix(corr, 2 * n + 1, 2 * n + 1, grid.res, limits);
 }
 
 function templateKernel(plots: Plot[], originX: number, originY: number, h: number, w: number, res: number, ring: number) {
@@ -489,14 +503,17 @@ function templateKernel(plots: Plot[], originX: number, originY: number, h: numb
   return out;
 }
 
-function subpix(m: Float64Array, h: number, w: number, res: number) {
+function subpix(m: Float64Array, h: number, w: number, res: number, limits: ReturnType<typeof acrossLimits>) {
   let peak = -Infinity;
   let ix = 0;
   let iy = 0;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
+      const n = (h - 1) >> 1;
+      const across = (x - n) * res * limits.axis.vx - (y - n) * res * limits.axis.vy;
+      if (across < -limits.negative || across > limits.positive) continue;
       const value = m[y * w + x];
-      if (value > peak) {
+      if (value > peak || (value === peak && (x - n) ** 2 + (y - n) ** 2 < (ix - n) ** 2 + (iy - n) ** 2)) {
         peak = value;
         ix = x;
         iy = y;
@@ -510,7 +527,11 @@ function subpix(m: Float64Array, h: number, w: number, res: number) {
   };
   const oy = iy > 0 && iy < h - 1 ? par(m[(iy - 1) * w + ix], m[iy * w + ix], m[(iy + 1) * w + ix]) : 0;
   const ox = ix > 0 && ix < w - 1 ? par(m[iy * w + ix - 1], m[iy * w + ix], m[iy * w + ix + 1]) : 0;
-  return { dx: (ix + ox - n) * res, dy: -((iy + oy - n) * res) };
+  let dx = (ix + ox - n) * res, dy = -((iy + oy - n) * res);
+  const across = dx * limits.axis.vx + dy * limits.axis.vy;
+  const capped = Math.max(-limits.negative, Math.min(limits.positive, across));
+  dx += (capped - across) * limits.axis.vx; dy += (capped - across) * limits.axis.vy;
+  return { dx, dy };
 }
 
 function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number) {
@@ -552,7 +573,7 @@ function profiles(f: Float64Array, grid: Grid, axis: Axis, expand: number) {
   return { us, vs, Pu: gaussian1d(Pu, 0.03 / 0.01), Pv: gaussian1d(Pv, 0.03 / 0.01) };
 }
 
-function stepFit(x: Float64Array, p: Float64Array, lo: number, hi: number, target: number | null, params: Params): Step | null {
+function stepFit(x: Float64Array, p: Float64Array, lo: number, hi: number, target: number | null, params: Params, balanced = false): Step | null {
   const st = x.length > 1 ? x[1] - x[0] : 0.01;
   const c1: number[] = [];
   const c2: number[] = [];
@@ -581,9 +602,18 @@ function stepFit(x: Float64Array, p: Float64Array, lo: number, hi: number, targe
       if (nin <= 0 || nout <= 0) continue;
       const sout = tot - sin;
       const sout2 = tot2 - sin2;
-      const sse = sin2 - (sin * sin) / nin + (sout2 - (sout * sout) / nout);
+      let backgroundSse = sout2 - (sout * sout) / nout;
+      let backgroundMean = sout / nout;
+      if (balanced && i1 > 0 && j < N) {
+        const leftSse = cs2[i1] - cs[i1] ** 2 / i1;
+        const rightSum = tot - cs[j];
+        const rightSse = tot2 - cs2[j] - rightSum ** 2 / (N - j);
+        backgroundSse = (leftSse / i1 + rightSse / (N - j)) * nout / 2;
+        backgroundMean = (cs[i1] / i1 + rightSum / (N - j)) / 2;
+      }
+      const sse = sin2 - (sin * sin) / nin + backgroundSse;
       if (!best || sse < best.sse) {
-        best = { sse, e1: x[i1] + st / 2, e2: x[j] - st / 2, mi: sin / nin, mo: sout / nout, rs: Math.sqrt(sse / N) };
+        best = { sse, e1: x[i1] + st / 2, e2: x[j] - st / 2, mi: sin / nin, mo: backgroundMean, rs: Math.sqrt(sse / N) };
       }
     }
   }

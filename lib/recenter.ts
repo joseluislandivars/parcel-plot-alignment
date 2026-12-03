@@ -48,6 +48,7 @@ export function recenterField(input: {
     grid: input.grid,
     params: input.params,
     rowFilter: input.rowFilter,
+    metrePerUnit: input.metrePerUnit,
   });
   progress(93, "Fitting plot edges");
   const warnings: WarningCode[] = [];

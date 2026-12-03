@@ -73,6 +73,39 @@ describe("plot re-centering", () => {
     for (const shift of result.shifts) expect(shift.flag).toBe("ok");
   });
 
+  it("keeps an already aligned edge row away from stronger neighboring canopy", () => {
+    const scene = synthetic({ dx: 0, dy: 0 }, false);
+    for (let y = 0; y < scene.grid.height; y++) for (let x = 0; x < scene.grid.width; x++) {
+      const worldX = scene.grid.originX + (x + 0.5) * scene.grid.res;
+      const worldY = scene.grid.originY - (y + 0.5) * scene.grid.res;
+      if (scene.plots.slice(4, 8).some((plot) => pointInPlot(worldX, worldY, plot))) scene.dsm[y * scene.grid.width + x] += 0.8;
+    }
+    const result = recenterField({ plots: scene.plots, rgb: scene.rgb, dsm: scene.dsm, dtm: null, grid: scene.grid, params: { ...DEFAULT_PARAMS, res: scene.grid.res, search: 2.5 }, metrePerUnit: 1, rowFilter: null });
+    const edge = scene.plots.slice(8, 12).map((plot) => result.shifts.find((shift) => shift.id === plot.id)!);
+    expect(edge.every((shift) => Math.abs(shift.dy) <= DEFAULT_PARAMS.clampV + 1e-9)).toBe(true);
+    expect(median(edge.map((shift) => Math.abs(shift.dy)))).toBeLessThan(0.05);
+    for (const plot of scene.plots) for (const other of scene.plots) {
+      if (plot.id >= other.id) continue;
+      const a = result.shifts.find((s) => s.id === plot.id)!, b = result.shifts.find((s) => s.id === other.id)!;
+      const ar = plot.rings[0], br = other.rings[0];
+      const overlapX = Math.min(ar[2][0] + a.dx, br[2][0] + b.dx) - Math.max(ar[0][0] + a.dx, br[0][0] + b.dx);
+      const overlapY = Math.min(ar[2][1] + a.dy, br[2][1] + b.dy) - Math.max(ar[0][1] + a.dy, br[0][1] + b.dy);
+      expect(overlapX <= 0 || overlapY <= 0).toBe(true);
+    }
+  });
+
+  it("keeps an already aligned edge column away from stronger neighboring canopy", () => {
+    const scene = synthetic({ dx: 0, dy: 0 }, false);
+    for (let y = 0; y < scene.grid.height; y++) for (let x = 0; x < scene.grid.width; x++) {
+      const worldX = scene.grid.originX + (x + 0.5) * scene.grid.res;
+      const worldY = scene.grid.originY - (y + 0.5) * scene.grid.res;
+      if ([1, 5, 9].some((i) => pointInPlot(worldX, worldY, scene.plots[i]))) scene.dsm[y * scene.grid.width + x] += 0.8;
+    }
+    const result = recenterField({ plots: scene.plots, rgb: scene.rgb, dsm: scene.dsm, dtm: null, grid: scene.grid, params: { ...DEFAULT_PARAMS, res: scene.grid.res, search: 2.5 }, metrePerUnit: 1, rowFilter: null });
+    const edge = [0, 4, 8].map((i) => result.shifts.find((shift) => shift.id === scene.plots[i].id)!);
+    expect(edge.every((shift) => Math.abs(shift.dx) <= DEFAULT_PARAMS.clampU + 1e-9)).toBe(true);
+  });
+
   it("uses a supplied CHM and falls back when it is absent", () => {
     const scene = synthetic({ dx: 0, dy: 0 }, false);
     const input = { plots: scene.plots, rgb: scene.rgb, dsm: scene.dsm, dtm: null, grid: scene.grid, params: { ...DEFAULT_PARAMS, res: scene.grid.res }, metrePerUnit: 1, rowFilter: null };
