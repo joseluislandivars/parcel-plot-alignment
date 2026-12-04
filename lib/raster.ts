@@ -37,20 +37,19 @@ async function openTiff(blob: Blob): Promise<GeoTIFF> {
 async function imagesOf(blob: Blob): Promise<SourceImage[]> {
   const tiff = await openTiff(blob);
   const count = await tiff.getImageCount();
+  const base = await tiff.getImage(0);
+  const box = base.getBoundingBox();
+  const resolution = base.getResolution();
+  const fullWidth = base.getWidth(), fullHeight = base.getHeight();
   const out: SourceImage[] = [];
   for (let i = 0; i < count; i++) {
-    const image = await tiff.getImage(i);
-    const box = image.getBoundingBox();
-    const resolution = image.getResolution();
-    const resX = Math.abs(resolution[0] || 0);
-    const resY = Math.abs(resolution[1] || 0);
-    const minX = box[0];
-    const minY = box[1];
-    const maxX = box[2];
-    const maxY = box[3];
-    const width = image.getWidth();
-    const height = image.getHeight();
-    out.push({ image, resX, resY, minX, minY, maxX, maxY, width, height });
+    const image = i === 0 ? base : await tiff.getImage(i);
+    const width = image.getWidth(), height = image.getHeight();
+    // GDAL overviews commonly omit georeferencing tags. They cover the same
+    // extent as image 0, including when their dimensions round up differently.
+    const resX = Math.abs(resolution[0]) * fullWidth / width;
+    const resY = Math.abs(resolution[1]) * fullHeight / height;
+    out.push({ image, resX, resY, minX: box[0], minY: box[1], maxX: box[2], maxY: box[3], width, height });
   }
   return out;
 }

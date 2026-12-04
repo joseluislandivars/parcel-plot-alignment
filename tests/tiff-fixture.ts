@@ -7,6 +7,7 @@ type ImageSpec = {
   originX: number;
   originY: number;
   epsg: number;
+  omitGeoTags?: boolean;
   /** Samples per pixel. Defaults to 1. */
   samples?: number;
   /** PhotometricInterpretation. Defaults to BlackIsZero. */
@@ -62,7 +63,7 @@ function prepare(image: ImageSpec) {
     }
   }
   const extra = extraSamples.length > 1 ? Buffer.from(extraSamples) : null;
-  const tagCount = 15 + (extraSamples.length ? 1 : 0);
+  const tagCount = 15 - (image.omitGeoTags ? 3 : 0) + (extraSamples.length ? 1 : 0);
   const ifd = 2 + tagCount * 12 + 4;
   const offsets = Buffer.alloc(count * 4);
   const counts = Buffer.alloc(count * 4);
@@ -142,8 +143,8 @@ function writeImage(out: Buffer, image: ReturnType<typeof prepare>, base: number
   ];
   if (extraSamples.length === 1) tags.push([338, 1, 1, extraSamples[0]]);
   else if (extraSamples.length > 1) tags.push([338, 1, extraSamples.length, extraAt]);
-  tags.push(
-    [339, 3, samples === 1 ? 1 : samples, samples === 1 ? 1 : formatAt],
+  tags.push([339, 3, samples === 1 ? 1 : samples, samples === 1 ? 1 : formatAt]);
+  if (!image.image.omitGeoTags) tags.push(
     [33550, 12, 3, scaleAt],
     [33922, 12, 6, tieAt],
     [34735, 3, 20, keyAt],
