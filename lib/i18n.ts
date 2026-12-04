@@ -43,6 +43,7 @@ export const ES: Record<string, string> = {
   "Re-center plot boundaries on the orthomosaic.": "Vuelve a centrar los límites de las parcelas sobre el ortomosaico.",
   "Files stay in this browser.": "Los archivos se quedan en este navegador.",
   Boundary: "Límites",
+  "Upload shapefiles as a .zip that includes the .shp, .shx, .dbf and .prj files.": "Sube los shapefiles como un archivo .zip que incluya los archivos .shp, .shx, .dbf y .prj.",
   "Zipped shapefile, GeoPackage, or GeoJSON.": "Shapefile comprimido, GeoPackage o GeoJSON.",
   Orthomosaic: "Ortomosaico",
   DSM: "MDS",

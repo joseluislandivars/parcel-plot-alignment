@@ -10,7 +10,7 @@ import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
 import { Button } from "@/components/ui/button";
 import { describeBands, type BandRoles, type OrthoBands } from "@/lib/bands";
-import { bundleShapefile, parseBoundary, reprojectGeoJson } from "@/lib/boundary";
+import { assertBoundaryFiles, parseBoundary, reprojectGeoJson } from "@/lib/boundary";
 import { readRasterInfo, type RasterInfo } from "@/lib/raster";
 import { suggestedParameters } from "@/lib/suggestions";
 import { PARAMETER_HELP } from "@/lib/parameter-help";
@@ -87,11 +87,16 @@ export function ParcelApp() {
   }
 
   async function chooseBoundaryFiles(files: File[]) {
-    if (files.length === 1 && !files[0].name.toLowerCase().endsWith(".shp")) {
+    if (!files.length) return;
+    try {
+      assertBoundaryFiles(files);
       await chooseBoundary(files[0]);
-      return;
+    } catch (error) {
+      setBoundaryFile(null);
+      setParsed(null);
+      setResult(null);
+      toast.error(t(error instanceof Error ? error.message : "The run failed."));
     }
-    await chooseBoundary(new File([await bundleShapefile(files)], "boundary.zip", { type: "application/zip" }));
   }
 
   async function chooseOrtho(file: File | null) {
@@ -256,7 +261,7 @@ export function ParcelApp() {
             <span className="text-xs text-muted">{t("Files stay in this browser.")}</span>
           </div>
           <div className="flex flex-col gap-1 px-4 py-2">
-            <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json,.shp,.shx,.dbf,.prj,.cpg,.qmd,.qix,.sbn,.xml" multiple onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
+            <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json" onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
             <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
             {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={setBandPick} t={t} /> : null}
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
@@ -464,7 +469,7 @@ function FileSlot({
   onFiles?: (files: File[]) => void;
 }) {
   return (
-    <div className="file-row">
+    <div className="file-row" onDragOver={onFiles ? (event) => event.preventDefault() : undefined} onDrop={onFiles ? (event) => { event.preventDefault(); onFiles(Array.from(event.dataTransfer.files)); } : undefined}>
       <div className="flex min-w-0 flex-1 items-center gap-1">
         <span className="shrink-0 text-sm">{label}</span>
         <ParameterInfo text={note ? `${hint} ${note}` : hint} />
@@ -477,7 +482,11 @@ function FileSlot({
           aria-label={label}
           multiple={multiple}
           accept={accept}
-          onChange={(event) => onFiles ? onFiles(Array.from(event.target.files ?? [])) : onFile(event.target.files?.[0] ?? null)}
+          onChange={(event) => {
+            if (onFiles) onFiles(Array.from(event.target.files ?? []));
+            else onFile(event.target.files?.[0] ?? null);
+            event.target.value = "";
+          }}
         />
         <span className="inline-flex h-8 items-center rounded-full bg-black/5 px-3 text-[13px]">{label}</span>
       </label>

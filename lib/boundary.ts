@@ -22,19 +22,22 @@ type GeoJson = {
   crs?: { properties?: { name?: string } };
 };
 
+export const SHAPEFILE_ZIP_MESSAGE = "Upload shapefiles as a .zip that includes the .shp, .shx, .dbf and .prj files.";
+
+/** Validate selections and drops before reading any file content. */
+export function assertBoundaryFiles(files: { name: string }[]) {
+  if (files.some((file) => /\.(?:shp|shx|dbf|prj|cpg|qmd|qix|sbn|xml)$/i.test(file.name))) {
+    throw new ParcelError(SHAPEFILE_ZIP_MESSAGE);
+  }
+}
+
 export async function parseBoundary(name: string, data: ArrayBuffer): Promise<BoundaryFile> {
+  assertBoundaryFiles([{ name }]);
   const lower = name.toLowerCase();
   if (lower.endsWith(".geojson") || lower.endsWith(".json")) return fromGeoJson(name, JSON.parse(new TextDecoder().decode(data)) as GeoJson);
   if (lower.endsWith(".zip")) return fromShapefile(name, data);
   if (lower.endsWith(".gpkg")) return fromGpkg(name, data);
   throw new ParcelError("Use a zipped shapefile, a GeoPackage, or a GeoJSON file.");
-}
-
-/** Bundle locally selected shapefile components for the same parser as a zip. */
-export async function bundleShapefile(files: { name: string; arrayBuffer(): Promise<ArrayBuffer> }[]): Promise<ArrayBuffer> {
-  const zip = new JSZip();
-  for (const file of files) zip.file(file.name, await file.arrayBuffer());
-  return zip.generateAsync({ type: "arraybuffer" });
 }
 
 function fromGeoJson(name: string, json: GeoJson): BoundaryFile {

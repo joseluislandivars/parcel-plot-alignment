@@ -34,10 +34,10 @@ export function MapCanvas({
   const [fallback, setFallback] = useState(false);
   const [fallbackZoom, setFallbackZoom] = useState(0);
   const mapRef = useRef<Map | null>(null);
-  const dataRef = useRef({ original, shifted, image });
-  useEffect(() => {
-    dataRef.current = { original, shifted, image };
-  }, [original, shifted, image]);
+  const dataRef = useRef({ original, shifted, image, showOriginal, showShifted });
+  useEffect(() => { dataRef.current = { original, shifted, image, showOriginal, showShifted }; }, [original, shifted, image, showOriginal, showShifted]);
+  const appliedBasemap = useRef(basemap);
+  const rasterSettings = useRef<{ opacity: number; visibility: "visible" | "none" }>({ opacity: 1, visibility: "visible" });
 
   useEffect(() => {
     if (!node.current || mapRef.current) return;
@@ -56,7 +56,8 @@ export function MapCanvas({
       setFallback(true);
       return;
     }
-    map.on("load", () => { applyData(map, dataRef.current); const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(dataRef.current.image); if (bounds) map.fitBounds(bounds, { padding: 48, duration: 0, maxZoom: 20 }); });
+    map.on("style.load", () => applyData(map, dataRef.current, rasterSettings.current));
+    map.on("load", () => { const bounds = boundsOf(dataRef.current.shifted ?? dataRef.current.original) ?? imageBounds(dataRef.current.image); if (bounds) map.fitBounds(bounds, { padding: 48, duration: 0, maxZoom: 20 }); });
     mapRef.current = map;
     return () => {
       map.remove();
@@ -68,9 +69,14 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || appliedBasemap.current === basemap) return;
+    appliedBasemap.current = basemap;
+    if (map.getLayer("ortho")) {
+      const opacity = map.getPaintProperty("ortho", "raster-opacity");
+      const visibility = map.getLayoutProperty("ortho", "visibility");
+      rasterSettings.current = { opacity: typeof opacity === "number" ? opacity : 1, visibility: visibility === "none" ? "none" : "visible" };
+    }
     map.setStyle(BASEMAPS[basemap], { transformStyle: (_previous, next) => styleKeepingCamera(next) });
-    map.once("style.load", () => applyData(map, dataRef.current));
   }, [basemap]);
 
   useEffect(() => {
@@ -78,20 +84,15 @@ export function MapCanvas({
     if (!map || !map.getSource("original")) return;
     (map.getSource("original") as GeoJSONSource).setData(original ?? empty());
     (map.getSource("shifted") as GeoJSONSource).setData(shifted ?? empty());
-    syncImage(map, image);
+    syncImage(map, image, rasterSettings.current);
     const bounds = boundsOf(shifted ?? original) ?? imageBounds(image);
     if (bounds) map.fitBounds(bounds, { padding: 48, duration: 400, maxZoom: 20 });
   }, [original, shifted, image]);
 
   useEffect(() => {
     const map = mapRef.current;
-    const update = () => {
-      if (map?.getLayer("original-line")) map.setLayoutProperty("original-line", "visibility", showOriginal ? "visible" : "none");
-      if (map?.getLayer("shifted-line")) map.setLayoutProperty("shifted-line", "visibility", showShifted ? "visible" : "none");
-    };
-    update();
-    map?.on("style.load", update);
-    return () => { map?.off("style.load", update); };
+    if (map?.getLayer("original-line")) map.setLayoutProperty("original-line", "visibility", showOriginal ? "visible" : "none");
+    if (map?.getLayer("shifted-line")) map.setLayoutProperty("shifted-line", "visibility", showShifted ? "visible" : "none");
   }, [showOriginal, showShifted, basemap]);
 
   useEffect(() => {
@@ -138,7 +139,8 @@ function empty(): GeoJSON.FeatureCollection {
 
 function applyData(
   map: Map,
-  data: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null },
+  data: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null; showOriginal: boolean; showShifted: boolean },
+  rasterSettings: { opacity: number; visibility: "visible" | "none" },
 ) {
   if (!map.getSource("original")) {
     map.addSource("original", { type: "geojson", data: data.original ?? empty() });
@@ -159,16 +161,24 @@ function applyData(
     (map.getSource("original") as GeoJSONSource).setData(data.original ?? empty());
     (map.getSource("shifted") as GeoJSONSource).setData(data.shifted ?? empty());
   }
-  syncImage(map, data.image);
+  map.setLayoutProperty("original-line", "visibility", data.showOriginal ? "visible" : "none");
+  map.setLayoutProperty("shifted-line", "visibility", data.showShifted ? "visible" : "none");
+  syncImage(map, data.image, rasterSettings);
 }
 
-function syncImage(map: Map, image: MapImage | null) {
-  if (map.getLayer("ortho")) map.removeLayer("ortho");
+function syncImage(map: Map, image: MapImage | null, settings: { opacity: number; visibility: "visible" | "none" }) {
+  if (map.getLayer("ortho")) {
+    const opacity = map.getPaintProperty("ortho", "raster-opacity");
+    const visibility = map.getLayoutProperty("ortho", "visibility");
+    settings.opacity = typeof opacity === "number" ? opacity : 1;
+    settings.visibility = visibility === "none" ? "none" : "visible";
+    map.removeLayer("ortho");
+  }
   if (map.getSource("ortho")) map.removeSource("ortho");
   if (!image) return;
   map.addSource("ortho", { type: "image", url: image.url, coordinates: image.coordinates });
   const before = map.getLayer("original-line") ? "original-line" : undefined;
-  map.addLayer({ id: "ortho", type: "raster", source: "ortho" }, before);
+  map.addLayer({ id: "ortho", type: "raster", source: "ortho", paint: { "raster-opacity": settings.opacity }, layout: { visibility: settings.visibility } }, before);
 }
 
 function boundsOf(data: GeoJSON.FeatureCollection | null): [[number, number], [number, number]] | null {

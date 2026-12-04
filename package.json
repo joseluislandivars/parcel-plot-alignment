@@ -12,7 +12,8 @@
     "start": "next start -H 127.0.0.1 -p 3847",
     "lint": "eslint",
     "test": "vitest run",
-    "postinstall": "node scripts/copy-assets.mjs"
+    "postinstall": "node scripts/copy-assets.mjs",
+    "test:map-styles": "node tests/e2e/map-styles.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",
@@ -43,6 +44,7 @@
     "eslint": "^9.36.0",
     "eslint-config-next": "16.4.6",
     "happy-dom": "^20.0.2",
+    "playwright": "^1.65.2",
     "tailwindcss": "4.3.3",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"

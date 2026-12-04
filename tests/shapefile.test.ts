@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bundleShapefile, parseBoundary } from "@/lib/boundary";
+import { assertBoundaryFiles, parseBoundary, SHAPEFILE_ZIP_MESSAGE } from "@/lib/boundary";
 import { crsFromParts, epsgFromWkt } from "@/lib/crs";
 import { shapefileZip } from "@/lib/export";
 import type { Plot } from "@/lib/types";
@@ -26,16 +26,13 @@ async function zipped(plots: Plot[], prj: string, epsg: number | null) {
 }
 
 describe("zipped shapefile boundaries", () => {
-  it("uses the same IDs for a zip and its separate component files", async () => {
-    const plots: Plot[] = [{ id: "a", rings: [square(300000, 3300000, 2)] }, { id: "b", rings: [square(300005, 3300000, 2)] }];
-    const data = await zipped(plots, UTM15_WKT, 32615);
-    const zip = await JSZip.loadAsync(data);
-    const files = await Promise.all(Object.values(zip.files).filter((entry) => !entry.dir).map(async (entry) => {
-      const bytes = await entry.async("arraybuffer");
-      return { name: entry.name, arrayBuffer: async () => bytes };
-    }));
-    const combined = await bundleShapefile(files);
-    expect((await parseBoundary("separate.zip", combined)).plots.map((plot) => plot.id)).toEqual((await parseBoundary("original.zip", data)).plots.map((plot) => plot.id));
+  it("rejects loose shapefile components, including mixed drops", async () => {
+    for (const ext of ["shp", "shx", "dbf", "prj", "cpg", "qmd", "qix", "sbn", "xml"]) {
+      expect(() => assertBoundaryFiles([{ name: `TeSt.${ext.toUpperCase()}` }])).toThrow(SHAPEFILE_ZIP_MESSAGE);
+      await expect(parseBoundary(`test.${ext}`, new ArrayBuffer(0))).rejects.toThrow(SHAPEFILE_ZIP_MESSAGE);
+      expect(() => assertBoundaryFiles([{ name: "valid.zip" }, { name: `test.${ext}` }])).toThrow(SHAPEFILE_ZIP_MESSAGE);
+    }
+    for (const name of ["test.zip", "test.geojson", "test.json", "test.gpkg"]) expect(() => assertBoundaryFiles([{ name }])).not.toThrow();
   });
 
   it("keeps projected UTM coordinates when the zip has a .prj", async () => {
@@ -72,15 +69,9 @@ describe("zipped shapefile boundaries", () => {
     }
     zip.file("test.PrJ", ESRI_UTM15);
     for (const ext of ["qmd", "qix", "sbn", "xml"]) zip.file(`test.${ext}`, "metadata");
-    const entries = await Promise.all(Object.values(zip.files).filter((entry) => !entry.dir).map(async (entry) => {
-      const bytes = await entry.async("arraybuffer");
-      return { name: entry.name, arrayBuffer: async () => bytes };
-    }));
-    for (const input of [await zip.generateAsync({ type: "arraybuffer" }), await bundleShapefile(entries)]) {
-      const parsed = await parseBoundary("test.zip", input);
-      expect(parsed.crs.epsg).toBe(32615);
-      expect(parsed.plots[0].rings[0][0]).toEqual([300000, 3300000]);
-    }
+    const parsed = await parseBoundary("test.zip", await zip.generateAsync({ type: "arraybuffer" }));
+    expect(parsed.crs.epsg).toBe(32615);
+    expect(parsed.plots[0].rings[0][0]).toEqual([300000, 3300000]);
   });
 
   it("infers UTM from projection parameters and keeps nested authorities out of the result", () => {
