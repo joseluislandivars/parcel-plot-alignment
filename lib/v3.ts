@@ -41,6 +41,9 @@ export function fitV3(input: {
   params: Params;
   rowFilter: Set<number> | null;
   metrePerUnit?: number;
+  /** When false, shifts are returned before the cross-plot guard so a caller can apply it once. */
+  protect?: boolean;
+  onPlot?: (done: number, total: number) => void;
 }): V3Result {
   const { grid, params } = input;
   const allPlots = withRowCol(input.plots);
@@ -92,7 +95,7 @@ export function fitV3(input: {
   else chm = clip(chm, -0.2, 2);
 
   const feature = plantFeature(r, g, b, valid, chm, plots, grid, input.spectral);
-  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1);
+  const shifts = stageFit(feature.f, plots, allPlots, grid, params, input.metrePerUnit ?? 1, input.protect !== false, input.onPlot);
   return { shifts, method, methodDetail, alleyMedian: feature.alley, canopyMedian: feature.canopy };
 }
 
@@ -313,12 +316,33 @@ function plantFeature(r: Float64Array, g: Float64Array, b: Float64Array, valid: 
 function labelPlots(plots: Plot[], grid: Grid) {
   const lab = new Uint8Array(grid.width * grid.height);
   const prepared = plots.map((plot) => ({ plot, box: boundsOf([plot]), edges: plot.rings[0].slice(0, -1).map((point, index) => [point, plot.rings[0][index + 1]] as const) }));
+  const cell = 1;
+  const bins = new Map<number, Map<number, number[]>>();
+  const add = (ix: number, iy: number, index: number) => {
+    let column = bins.get(ix);
+    if (!column) bins.set(ix, column = new Map());
+    const list = column.get(iy);
+    if (list) list.push(index);
+    else column.set(iy, [index]);
+  };
+  for (let index = 0; index < prepared.length; index++) {
+    const box = prepared[index].box;
+    const minIX = Math.floor((box.minX - 0.35) / cell);
+    const maxIX = Math.floor((box.maxX + 0.35) / cell);
+    const minIY = Math.floor((box.minY - 0.35) / cell);
+    const maxIY = Math.floor((box.maxY + 0.35) / cell);
+    for (let ix = minIX; ix <= maxIX; ix++) for (let iy = minIY; iy <= maxIY; iy++) add(ix, iy, index);
+  }
   for (let row = 0; row < grid.height; row++) {
     const y = grid.originY - (row + 0.5) * grid.res;
+    const iy = Math.floor(y / cell);
     for (let col = 0; col < grid.width; col++) {
       const x = grid.originX + (col + 0.5) * grid.res;
+      const nearby = bins.get(Math.floor(x / cell))?.get(iy);
+      if (!nearby) continue;
       let owner: Plot | null = null;
-      for (const item of prepared) {
+      for (const index of nearby) {
+        const item = prepared[index];
         if (x < item.box.minX || x > item.box.maxX || y < item.box.minY || y > item.box.maxY) continue;
         if (pointInRing(x, y, item.plot.rings[0])) {
           owner = item.plot;
@@ -332,7 +356,8 @@ function labelPlots(plots: Plot[], grid: Grid) {
         if (pointInRing(ox, oy, owner.rings[0])) lab[row * grid.width + col] = 1;
       } else {
         let dist = Infinity;
-        for (const item of prepared) {
+        for (const index of nearby) {
+          const item = prepared[index];
           if (x < item.box.minX - 0.35 || x > item.box.maxX + 0.35 || y < item.box.minY - 0.35 || y > item.box.maxY + 0.35) continue;
           dist = Math.min(dist, distanceToEdges(x, y, item.edges));
         }
@@ -358,7 +383,7 @@ function distanceToEdges(x: number, y: number, edges: (readonly [number[], numbe
   return best;
 }
 
-function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number): PlotShift[] {
+function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, params: Params, metrePerUnit: number, protect = true, onPlot?: (done: number, total: number) => void): PlotShift[] {
   const byRow = new Map<number, Plot[]>();
   for (const plot of plots) {
     const row = plot.row ?? 1;
@@ -375,7 +400,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     for (const plot of group) s1.set(plot.id, shift);
   }
   const rowNumbers = [...new Set(allPlots.map((plot) => plot.row ?? 1))].sort((a, b) => a - b);
-  const first = plots.map((plot) => {
+  const first = plots.map((plot, plotIndex) => {
     const group = allPlots.filter((item) => item.row === plot.row);
     const cols = group.map((item) => item.col ?? 0);
     const edgeU = group.length > 1 && ((plot.col ?? 0) === Math.min(...cols) || (plot.col ?? 0) === Math.max(...cols));
@@ -385,6 +410,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
     const prof = profiles(f, grid, axis, params.expand);
     const fu = stepFit(prof.us, prof.Pu, -axis.L / 2, axis.L / 2, null, params, edgeU);
     const fv = stepFit(prof.vs, prof.Pv, -axis.W / 2, axis.W / 2, null, params, edgeV);
+    onPlot?.(plotIndex + 1, plots.length);
     return { plot, axis, prof, fu, fv, edgeU, edgeV, wv0: fv ? fv.e2 - fv.e1 : NaN, wu0: fu ? fu.e2 - fu.e1 : NaN };
   });
   const bwRow = new Map<number, number>();
@@ -459,7 +485,7 @@ function stageFit(f: Float64Array, plots: Plot[], allPlots: Plot[], grid: Grid, 
       flag: item.flag.length ? item.flag.join(";") : "ok",
     };
   });
-  return protectPlotShifts(allPlots, proposed, params, metrePerUnit);
+  return protect ? protectPlotShifts(allPlots, proposed, params, metrePerUnit) : proposed;
 }
 
 type Step = { e1: number; e2: number; contrast: number };
