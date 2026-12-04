@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { bundleShapefile, parseBoundary } from "@/lib/boundary";
 import { crsFromParts, epsgFromWkt } from "@/lib/crs";
@@ -58,6 +59,61 @@ describe("zipped shapefile boundaries", () => {
     expect(epsgFromWkt('PROJCS["WGS_1984_UTM_Zone_33S",GEOGCS["x"]]')).toBe(32733);
     expect(epsgFromWkt('PROJCS["NAD_1983_UTM_Zone_14N",GEOGCS["x"]]')).toBe(26914);
     expect(epsgFromWkt('PROJCS["NAD_1983_StatePlane_Texas_Central_FIPS_4203_Feet",GEOGCS["x"]]')).toBeNull();
+  });
+
+  it("matches mixed-case sidecars by shapefile basename and ignores extras", async () => {
+    const plots: Plot[] = [{ id: "a", rings: [square(300000, 3300000, 2)] }];
+    const source = await JSZip.loadAsync(await zipped(plots, ESRI_UTM15, 32615));
+    const zip = new JSZip();
+    zip.file("unrelated.prj", UTM14_WKT);
+    for (const extension of ["shp", "shx", "dbf", "cpg"]) {
+      const entry = source.file(`plots_recentered.${extension}`);
+      if (entry) zip.file(`TEST.${extension.toUpperCase()}`, await entry.async("uint8array"));
+    }
+    zip.file("test.PrJ", ESRI_UTM15);
+    for (const ext of ["qmd", "qix", "sbn", "xml"]) zip.file(`test.${ext}`, "metadata");
+    const entries = await Promise.all(Object.values(zip.files).filter((entry) => !entry.dir).map(async (entry) => {
+      const bytes = await entry.async("arraybuffer");
+      return { name: entry.name, arrayBuffer: async () => bytes };
+    }));
+    for (const input of [await zip.generateAsync({ type: "arraybuffer" }), await bundleShapefile(entries)]) {
+      const parsed = await parseBoundary("test.zip", input);
+      expect(parsed.crs.epsg).toBe(32615);
+      expect(parsed.plots[0].rings[0][0]).toEqual([300000, 3300000]);
+    }
+  });
+
+  it("infers UTM from projection parameters and keeps nested authorities out of the result", () => {
+    const unnamed = ESRI_UTM15.replace("WGS_1984_UTM_Zone_15N", "custom");
+    expect(epsgFromWkt(unnamed)).toBe(32615);
+    expect(epsgFromWkt(ESRI_UTM15.replace("Scale_Factor\",0.9996", "Scale_Factor\",1.0"))).toBeNull();
+    expect(epsgFromWkt(unnamed.replace("False_Northing\",0.0", "False_Northing\",10000000.0"))).toBe(32715);
+    expect(epsgFromWkt(unnamed.replaceAll("WGS_1984", "North_American_1983"))).toBe(26915);
+    expect(epsgFromWkt(unnamed.replace("SPHEROID[\"WGS_1984\",6378137.0,298.257223563]", "SPHEROID[\"WGS_1984\",6378137.0,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]]"))).toBe(32615);
+    expect(epsgFromWkt(UTM15_WKT)).toBe(32615);
+  });
+
+  it("reads OGC WKT2 and infers UTM without a root EPSG ID", async () => {
+    const wkt = readFileSync("tests/fixtures/utm15-wkt2.prj", "utf8").trim();
+    const withoutRoot = wkt.replace(/,ID\["EPSG",32615\]\]$/, "]");
+    expect(epsgFromWkt(wkt)).toBe(32615);
+    expect(epsgFromWkt(withoutRoot)).toBe(32615);
+    const plots: Plot[] = [{ id: "a", rings: [square(300000, 3300000, 2)] }];
+    const parsed = await parseBoundary("plots.zip", await zipped(plots, withoutRoot, null));
+    expect(parsed.crs.epsg).toBe(32615);
+    expect(parsed.crs.unit).toBe("m");
+  });
+
+  it("uses proj4js for NAD83 State Plane definitions", () => {
+    const statePlane = 'PROJCS["NAD_1983_StatePlane_Texas_Central_FIPS_4203_Feet",GEOGCS["GCS_North_American_1983",DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Lambert_Conformal_Conic"],PARAMETER["False_Easting",2296583.333333333],PARAMETER["False_Northing",9842500],PARAMETER["Central_Meridian",-100.3333333333333],PARAMETER["Standard_Parallel_1",31.88333333333333],PARAMETER["Standard_Parallel_2",30.11666666666667],PARAMETER["Latitude_Of_Origin",29.66666666666667],UNIT["Foot_US",0.3048006096012192]]';
+    const crs = crsFromParts(epsgFromWkt(statePlane), statePlane);
+    expect(crs.epsg).toBe(2277);
+    expect(crs.proj4).toContain("+proj=lcc");
+    expect(crsFromParts(2277, null).proj4).toContain("+proj=lcc");
+    expect(crsFromParts(2277, null).unit).toBe("us-ft");
+    expect(epsgFromWkt(statePlane.replace("Central_Meridian\",-100.3333333333333", "Central_Meridian\",-101"))).toBeNull();
+    expect(crs.unit).toBe("us-ft");
+    expect(crsFromParts(null, statePlane.replace("Foot_US\",0.3048006096012192", "Foot\",0.3048")).unit).toBe("ft");
   });
 
   it("keeps lon/lat coordinates when the zip has a geographic .prj", async () => {

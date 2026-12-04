@@ -1,3 +1,9 @@
+import proj4 from "proj4";
+import statePlaneDefinitions from "@/lib/nad83-state-plane.json";
+
+// NAD83 State Plane names and definitions from the PROJ/EPSG registry.
+const statePlanes = Object.entries(statePlaneDefinitions) as [string, [number, string]][];
+
 const US_FOOT = 1200 / 3937;
 const FOOT = 0.3048;
 
@@ -14,9 +20,46 @@ export type Crs = {
 
 export function epsgFromWkt(wkt: string | null | undefined) {
   if (!wkt) return null;
-  const matches = [...wkt.matchAll(/AUTHORITY\s*\[\s*"EPSG"\s*,\s*"(\d+)"\s*\]/gi)];
-  if (matches.length) return Number(matches[matches.length - 1][1]);
+  // Only the root authority identifies the projected CRS; nested IDs identify
+  // the datum, ellipsoid, units, or base geographic CRS instead.
+  let depth = 0, quoted = false;
+  for (let i = 0; i < wkt.length; i++) {
+    const c = wkt[i];
+    if (c === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (c === '[') depth++;
+    else if (c === ']') depth--;
+    else if (depth === 1) {
+      const match = /^(?:AUTHORITY|ID)\s*\[\s*"EPSG"\s*,\s*"?(\d+)"?\s*\]/i.exec(wkt.slice(i));
+      if (match) return Number(match[1]);
+    }
+  }
+  const datum = datumOf(wkt);
+  const params = paramsOf(wkt);
+  const lon = params.central_meridian ?? params.longitude_of_natural_origin;
+  const northing = params.false_northing;
+  const latitude = params.latitude_of_origin ?? params.latitude_of_natural_origin;
+  const easting = params.false_easting;
+  const scale = params.scale_factor ?? params.scale_factor_at_natural_origin;
+  if (/transverse[_ ]mercator/i.test(wkt) && lon != null && northing != null && easting != null && scale != null && Math.abs(easting - 500000) < 0.01 && Math.abs(scale - 0.9996) < 1e-8 && latitude != null && Math.abs(latitude) < 1e-8) {
+    const zone = Math.round((lon + 183) / 6);
+    if (zone >= 1 && zone <= 60 && Math.abs(lon - (-183 + 6 * zone)) < 1e-7 && (Math.abs(northing) < 0.01 || Math.abs(northing - 10000000) < 0.01)) {
+      if (datum === "WGS84") return (northing > 1000000 ? 32700 : 32600) + zone;
+      if (datum === "NAD83" && northing < 0.01 && zone <= 23) return 26900 + zone;
+    }
+  }
+  const rootName = /^(?:PROJCS|PROJCRS)\s*\[\s*"([^"]+)"/i.exec(wkt.trim())?.[1];
+  const statePlane = statePlanes.find(([name]) => name.toLowerCase() === rootName?.toLowerCase());
+  if (statePlane) {
+    try {
+      // A familiar name alone is not enough: check that the definition agrees.
+      const point = [2300000, 10000000];
+      const mapped = proj4(wkt, statePlane[1][1], point);
+      if (mapped.every(Number.isFinite) && Math.hypot(mapped[0] - point[0], mapped[1] - point[1]) < 0.01) return statePlane[1][0];
+    } catch { /* Let proj4js handle an unfamiliar definition below. */ }
+  }
   // ESRI-style .prj files (ArcGIS, QGIS exports) carry no AUTHORITY, only the name, e.g. "WGS_1984_UTM_Zone_15N".
+  if (Object.keys(params).length) return null;
   const utm = wkt.match(/PROJCS\s*\[\s*"(WGS[_ ]?(?:19)?84|NAD[_ ]?(?:19)?83)[_ /]*(?:\(?\w+\)?[_ /]*)?UTM[_ ]*Zone[_ ]*(\d{1,2})([NS])?/i);
   if (!utm) return null;
   const zone = Number(utm[2]);
@@ -34,7 +77,7 @@ export function epsgToProj4(epsg: number | null): string | null {
   if (epsg >= 32601 && epsg <= 32660) return `+proj=utm +zone=${epsg - 32600} +datum=WGS84 +units=m +no_defs`;
   if (epsg >= 32701 && epsg <= 32760) return `+proj=utm +zone=${epsg - 32700} +south +datum=WGS84 +units=m +no_defs`;
   if (epsg >= 26901 && epsg <= 26923) return `+proj=utm +zone=${epsg - 26900} +datum=NAD83 +units=m +no_defs`;
-  return null;
+  return statePlanes.find(([, definition]) => definition[0] === epsg)?.[1][1] ?? null;
 }
 
 function stripOuter(wkt: string, name: string) {
@@ -57,7 +100,7 @@ function stripOuter(wkt: string, name: string) {
 
 function paramsOf(body: string) {
   const out: Record<string, number> = {};
-  const re = /PARAMETER\s*\[\s*"([^"]+)"\s*,\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*\]/gi;
+  const re = /PARAMETER\s*\[\s*"([^"]+)"\s*,\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s*\]|\s*,)/gi;
   for (const match of body.matchAll(re)) out[match[1].toLowerCase().replace(/\s+/g, "_")] = Number(match[2]);
   return out;
 }
@@ -66,23 +109,25 @@ function datumOf(wkt: string) {
   const upper = wkt.toUpperCase();
   if (upper.includes("NAD27") || upper.includes("NAD_1927") || upper.includes("NORTH_AMERICAN_1927")) return "NAD27";
   if (upper.includes("NAD83") || upper.includes("NAD_1983") || upper.includes("NORTH_AMERICAN_1983")) return "NAD83";
-  return "WGS84";
+  if (/WGS[_ ]?(?:19)?84|WORLD[_ ]GEODETIC[_ ]SYSTEM[_ ]1984/i.test(wkt)) return "WGS84";
+  return "unknown";
 }
 
 function unitOfProjected(wkt: string): LinearUnit {
-  const proj = stripOuter(wkt, "PROJCS");
+  const proj = stripOuter(wkt, "PROJCS") ?? stripOuter(wkt, "PROJCRS");
   const body = proj ?? wkt;
-  const withoutGeog = body.replace(/GEOGCS\s*\[[\s\S]*\]\s*,?/i, "");
-  const match = /UNIT\s*\[\s*"([^"]+)"\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\]/i.exec(withoutGeog);
+  const withoutGeog = body;
+  const matches = [...withoutGeog.matchAll(/(?:LENGTHUNIT|UNIT)\s*\[\s*"([^"]+)"\s*,\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/gi)];
+  const match = matches.at(-1);
   if (!match) {
-    if (/degree/i.test(wkt) && !/PROJCS/i.test(wkt)) return "degree";
+    if (/degree/i.test(wkt) && !/PROJCS|PROJCRS/i.test(wkt)) return "degree";
     return "m";
   }
   const name = match[1].toLowerCase();
   const value = Number(match[2]);
   if (name.includes("degree") || value < 0.1) return "degree";
   if (name.includes("foot") || name.includes("feet")) {
-    return Math.abs(value - US_FOOT) < 1e-6 ? "us-ft" : "ft";
+    return Math.abs(value - US_FOOT) < 1e-8 ? "us-ft" : "ft";
   }
   if (Math.abs(value - US_FOOT) < 1e-7) return "us-ft";
   if (Math.abs(value - FOOT) < 1e-6) return "ft";
@@ -91,38 +136,21 @@ function unitOfProjected(wkt: string): LinearUnit {
 
 export function wktToProj4(wkt: string | null): string | null {
   if (!wkt) return null;
-  const epsg = epsgFromWkt(wkt);
-  const known = epsgToProj4(epsg);
+  const known = epsgToProj4(epsgFromWkt(wkt));
   if (known) return known;
-  const proj = stripOuter(wkt, "PROJCS");
-  if (!proj) {
-    if (/GEOGCS/i.test(wkt)) return "+proj=longlat +datum=WGS84 +no_defs";
+  // proj4js understands both ESRI and OGC dialects, including state-plane
+  // projections. Preserve the original definition instead of guessing a datum.
+  try {
+    proj4(wkt, "WGS84", [0, 0]);
+    return wkt;
+  } catch {
     return null;
   }
-  const params = paramsOf(proj);
-  const datum = datumOf(wkt);
-  const datumStr = datum === "NAD83" ? "+datum=NAD83" : datum === "NAD27" ? "+datum=NAD27" : "+datum=WGS84";
-  const unit = unitOfProjected(wkt);
-  const units = unit === "ft" ? "+units=ft" : unit === "us-ft" ? "+units=us-ft" : "+units=m";
-  const lon = params.central_meridian ?? params.longitude_of_origin ?? params.lon_0;
-  const lat = params.latitude_of_origin ?? params.lat_0 ?? 0;
-  const k = params.scale_factor ?? params.scale_factor_at_natural_origin ?? 1;
-  const x0 = params.false_easting ?? 0;
-  const y0 = params.false_northing ?? 0;
-  const upper = proj.toUpperCase();
-  if (upper.includes("TRANSVERSE_MERCATOR") && lon != null) {
-    return `+proj=tmerc +lat_0=${lat} +lon_0=${lon} +k=${k} +x_0=${x0} +y_0=${y0} ${datumStr} ${units} +no_defs`;
-  }
-  const lat1 = params.standard_parallel_1;
-  const lat2 = params.standard_parallel_2 ?? lat1;
-  if (upper.includes("LAMBERT") && lon != null && lat1 != null) {
-    return `+proj=lcc +lat_1=${lat1} +lat_2=${lat2} +lat_0=${lat} +lon_0=${lon} +x_0=${x0} +y_0=${y0} ${datumStr} ${units} +no_defs`;
-  }
-  return null;
 }
 
 export function crsFromParts(epsg: number | null, wkt: string | null): Crs {
-  const unit = wkt ? unitOfProjected(wkt) : epsg === 4326 || epsg === 4269 ? "degree" : "m";
+  const definition = epsgToProj4(epsg);
+  const unit = wkt ? unitOfProjected(wkt) : epsg === 4326 || epsg === 4269 ? "degree" : definition?.includes("+units=us-ft") ? "us-ft" : definition?.includes("+units=ft") ? "ft" : "m";
   const geographic = unit === "degree" || epsg === 4326 || epsg === 4269;
   const text = `${wkt ?? ""} ${epsg ?? ""}`.toUpperCase();
   return {

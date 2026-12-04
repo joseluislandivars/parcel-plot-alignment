@@ -145,12 +145,19 @@ function withIds(features: { rings: number[][][]; props: Record<string, unknown>
 
 async function fromShapefile(name: string, data: ArrayBuffer): Promise<BoundaryFile> {
   const zip = await JSZip.loadAsync(data);
-  const prjName = Object.keys(zip.files).find((file) => file.toLowerCase().endsWith(".prj"));
-  const prj = prjName ? await zip.files[prjName].async("string") : null;
-  // shpjs reprojects to lon/lat whenever it can read a .prj, but plots are fitted in the file's own CRS (read from the .prj below), so hand it the zip without one.
+  const entries = Object.entries(zip.files).filter(([, entry]) => !entry.dir);
+  const shape = entries.find(([file]) => /\.shp$/i.test(file));
+  if (!shape) throw new ParcelError("No polygon was found in this file.");
+  const stem = shape[0].slice(0, -4).toLowerCase();
+  const matching = entries.filter(([file]) => file.slice(0, file.lastIndexOf(".")).toLowerCase() === stem);
+  const prjEntry = matching.find(([file]) => /\.prj$/i.test(file));
+  const prj = prjEntry ? await prjEntry[1].async("string") : null;
+  // Normalize the names for shpjs and omit .prj so it keeps the source CRS.
+  // Unrelated metadata and other shapefiles are never handed to the parser.
   const bare = new JSZip();
-  for (const [file, entry] of Object.entries(zip.files)) {
-    if (!entry.dir && !file.toLowerCase().endsWith(".prj")) bare.file(file, await entry.async("uint8array"));
+  for (const [file, entry] of matching) {
+    const extension = file.slice(file.lastIndexOf(".")).toLowerCase();
+    if ([".shp", ".shx", ".dbf", ".cpg"].includes(extension)) bare.file(`boundary${extension}`, await entry.async("uint8array"));
   }
   const geo = (await shp(await bare.generateAsync({ type: "arraybuffer" }))) as GeoJson | GeoJson[];
   const collection = Array.isArray(geo) ? { type: "FeatureCollection", features: geo.flatMap((item) => item.features ?? [item]) } : geo;
