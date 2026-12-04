@@ -24,7 +24,8 @@ export function minimumGridResolution(plots: Plot[], margin: number): number {
   return high * (1 + 1e-12);
 }
 
-export function makeGrid(plots: Plot[], res: number, margin: number, metresPerUnit = 1): Grid {
+/** Grid geometry for these plots. Does not apply the cell cap. */
+export function measureGrid(plots: Plot[], res: number, margin: number): Grid {
   if (!(res > 0)) throw new ParcelError("Resolution has to be greater than zero.");
   const box = boundsOf(plots);
   const minX = box.minX - margin;
@@ -32,6 +33,11 @@ export function makeGrid(plots: Plot[], res: number, margin: number, metresPerUn
   const width = Math.ceil((box.maxX + margin - minX) / res);
   const height = Math.ceil((maxY - (box.minY - margin)) / res);
   if (width < 2 || height < 2) throw new ParcelError("The plots do not cover any ground.");
-  if (width * height > MAX_GRID_CELLS) throw new GridTooLargeError(minimumGridResolution(plots, margin) * metresPerUnit);
   return { originX: minX, originY: maxY, res, width, height };
+}
+
+export function makeGrid(plots: Plot[], res: number, margin: number, metresPerUnit = 1): Grid {
+  const grid = measureGrid(plots, res, margin);
+  if (grid.width * grid.height > MAX_GRID_CELLS) throw new GridTooLargeError(minimumGridResolution(plots, margin) * metresPerUnit);
+  return grid;
 }

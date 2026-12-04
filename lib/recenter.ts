@@ -32,7 +32,9 @@ export function recenterField(input: {
   params: Params;
   metrePerUnit: number;
   rowFilter: Set<number> | null;
+  protect?: boolean;
   onProgress?: (pct: number, label: string) => void;
+  onPlot?: (done: number, total: number) => void;
 }): RecenterOutput {
   const progress = input.onProgress ?? (() => {});
   progress(62, "Building canopy height");
@@ -49,18 +51,28 @@ export function recenterField(input: {
     params: input.params,
     rowFilter: input.rowFilter,
     metrePerUnit: input.metrePerUnit,
+    protect: input.protect,
+    onPlot: (done, total) => {
+      input.onPlot?.(done, total);
+      progress(84 + (9 * done) / Math.max(1, total), "Fitting each row");
+    },
   });
   progress(93, "Fitting plot edges");
+  const warnings = runWarnings(fitted.shifts, fitted.alleyMedian);
+  if (input.protect !== false) progress(100, "Done");
+  return { shifts: fitted.shifts, method: fitted.method, alleyMedian: fitted.alleyMedian, canopyMedian: fitted.canopyMedian, warnings };
+}
+
+export function runWarnings(shifts: PlotShift[], alleyMedian: number): WarningCode[] {
   const warnings: WarningCode[] = [];
-  if (Number.isFinite(fitted.alleyMedian) && fitted.alleyMedian > ALLEY_WARN_M) warnings.push({ code: "alley", h: fitted.alleyMedian });
-  const values = fitted.shifts.filter((shift) => shift.flag !== "skipped").map((shift) => shift.shiftM).sort((a, b) => a - b);
+  if (Number.isFinite(alleyMedian) && alleyMedian > ALLEY_WARN_M) warnings.push({ code: "alley", h: alleyMedian });
+  const values = shifts.filter((shift) => shift.flag !== "skipped").map((shift) => shift.shiftM).sort((a, b) => a - b);
   const mid = quantile(values, 0.5);
   if (Number.isFinite(mid) && mid > SHIFT_WARN_M) warnings.push({ code: "shift", m: mid });
-  const total = fitted.shifts.filter((shift) => shift.flag !== "skipped").length;
-  const clamped = fitted.shifts.filter((shift) => shift.flag.includes("clamped")).length;
+  const total = shifts.filter((shift) => shift.flag !== "skipped").length;
+  const clamped = shifts.filter((shift) => shift.flag.includes("clamped")).length;
   if (total > 0 && clamped / total > CLAMP_WARN_FRACTION) warnings.push({ code: "clamps", n: clamped, total });
-  progress(100, "Done");
-  return { shifts: fitted.shifts, method: fitted.method, alleyMedian: fitted.alleyMedian, canopyMedian: fitted.canopyMedian, warnings };
+  return warnings;
 }
 
 export function summaryStats(shifts: PlotShift[]) {
