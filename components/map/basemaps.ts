@@ -1,8 +1,7 @@
 import type { StyleSpecification } from "maplibre-gl";
+export type BasemapId = "satellite" | "cloudless" | "streets" | "none";
 
-export type BasemapId = "satellite" | "none";
-
-export const BASEMAPS: Record<BasemapId, StyleSpecification> = {
+export const BASEMAPS: Record<BasemapId, string | StyleSpecification> = {
   satellite: {
     version: 8,
     sources: {
@@ -19,9 +18,35 @@ export const BASEMAPS: Record<BasemapId, StyleSpecification> = {
       { id: "satellite", type: "raster", source: "satellite" },
     ],
   },
+  cloudless: {
+    version: 8,
+    sources: {
+      cloudless: {
+        type: "raster",
+        tiles: [
+          "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2021_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg",
+        ],
+        tileSize: 256,
+        maxzoom: 16,
+        attribution: "Sentinel-2 cloudless © ESA, produced by EOX",
+      },
+    },
+    layers: [
+      { id: "background", type: "background", paint: { "background-color": "#d7d2c8" } },
+      { id: "cloudless", type: "raster", source: "cloudless" },
+    ],
+  },
+  streets: "https://tiles.openfreemap.org/styles/liberty",
   none: {
     version: 8,
     sources: {},
     layers: [{ id: "background", type: "background", paint: { "background-color": "#e6e4df" } }],
   },
 };
+
+export const BASEMAP_LABELS: { id: BasemapId; label: string }[] = [
+  { id: "satellite", label: "Satellite" },
+  { id: "cloudless", label: "Cloudless" },
+  { id: "streets", label: "Streets" },
+  { id: "none", label: "None" },
+];

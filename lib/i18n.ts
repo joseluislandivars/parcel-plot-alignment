@@ -97,6 +97,8 @@ export const ES: Record<string, string> = {
   "Zoom out": "Alejar",
   "Map style": "Estilo del mapa",
   Satellite: "Satélite",
+  Cloudless: "Sin nubes",
+  Streets: "Calles",
   None: "Ninguno",
   "The orthomosaic ground sample distance is {gsd} m. It is typically 0.03 m or finer.": "La distancia de muestreo del ortomosaico es {gsd} m. Suele ser 0,03 m o más fina.",
   "The DSM ground sample distance is {gsd} m. It is typically 0.10 m or finer.": "La distancia de muestreo del MDS es {gsd} m. Suele ser 0,10 m o más fina.",

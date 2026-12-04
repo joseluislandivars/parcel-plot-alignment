@@ -3,6 +3,7 @@
 import { GeoJSONSource, Map, setWorkerUrl } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import { BASEMAPS, type BasemapId } from "@/components/map/basemaps";
+import { styleKeepingCamera } from "@/lib/map-style";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 setWorkerUrl("/maplibre-gl-worker.mjs");
@@ -18,8 +19,12 @@ export function MapCanvas({
   shifted,
   image,
   zoom,
+  showOriginal,
+  showShifted,
 }: {
   basemap: BasemapId;
+  showOriginal: boolean;
+  showShifted: boolean;
   original: GeoJSON.FeatureCollection | null;
   shifted: GeoJSON.FeatureCollection | null;
   image: MapImage | null;
@@ -64,7 +69,7 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
-    map.setStyle(BASEMAPS[basemap]);
+    map.setStyle(BASEMAPS[basemap], { transformStyle: (_previous, next) => styleKeepingCamera(next) });
     map.once("style.load", () => applyData(map, dataRef.current));
   }, [basemap]);
 
@@ -79,6 +84,17 @@ export function MapCanvas({
   }, [original, shifted, image]);
 
   useEffect(() => {
+    const map = mapRef.current;
+    const update = () => {
+      if (map?.getLayer("original-line")) map.setLayoutProperty("original-line", "visibility", showOriginal ? "visible" : "none");
+      if (map?.getLayer("shifted-line")) map.setLayoutProperty("shifted-line", "visibility", showShifted ? "visible" : "none");
+    };
+    update();
+    map?.on("style.load", update);
+    return () => { map?.off("style.load", update); };
+  }, [showOriginal, showShifted, basemap]);
+
+  useEffect(() => {
     if (!zoom) return;
     if (fallback) {
       // The zoom event is supplied by the parent control.
@@ -90,10 +106,10 @@ export function MapCanvas({
     mapRef.current.zoomTo(mapRef.current.getZoom() + zoom.dir, { duration: 200 });
   }, [zoom, fallback]);
 
-  return fallback ? <FallbackMap original={original} shifted={shifted} image={image} zoom={fallbackZoom} /> : <div ref={node} className="map-root" style={{ position: "absolute", inset: 0 }} />;
+  return fallback ? <FallbackMap original={original} shifted={shifted} image={image} zoom={fallbackZoom} showOriginal={showOriginal} showShifted={showShifted} /> : <div ref={node} className="map-root" style={{ position: "absolute", inset: 0 }} />;
 }
 
-function FallbackMap({ original, shifted, image, zoom }: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null; zoom: number }) {
+function FallbackMap({ original, shifted, image, zoom, showOriginal, showShifted }: { original: GeoJSON.FeatureCollection | null; shifted: GeoJSON.FeatureCollection | null; image: MapImage | null; zoom: number; showOriginal: boolean; showShifted: boolean }) {
   const bounds = boundsOf(shifted ?? original) ?? imageBounds(image);
   if (!bounds) return <div className="map-root absolute inset-0" />;
   const [[west, south], [east, north]] = bounds;
@@ -106,7 +122,7 @@ function FallbackMap({ original, shifted, image, zoom }: { original: GeoJSON.Fea
   });
   return <svg className="map-root absolute inset-0 h-full w-full" viewBox={`${x} ${y} ${width} ${height}`} preserveAspectRatio="xMidYMid meet">
     {image ? <image href={image.url} x={image.coordinates[0][0]} y={-image.coordinates[0][1]} width={image.coordinates[1][0] - image.coordinates[0][0]} height={image.coordinates[0][1] - image.coordinates[3][1]} preserveAspectRatio="none" /> : null}
-    {paths(original)}{paths(shifted)}
+    {showOriginal && paths(original)}{showShifted && paths(shifted)}
   </svg>;
 }
 

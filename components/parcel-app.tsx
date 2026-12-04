@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast, Toaster } from "sonner";
 import { LanguageToggle, useDocumentLanguage, useFill, useT } from "@/components/locale";
+import { BASEMAP_LABELS, type BasemapId } from "@/components/map/basemaps";
 import { MapCanvas, type MapImage } from "@/components/map/MapCanvas";
 import { Button } from "@/components/ui/button";
 import { describeBands, type BandRoles, type OrthoBands } from "@/lib/bands";
@@ -55,10 +56,18 @@ export function ParcelApp() {
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
   const [result, setResult] = useState<RunResult | null>(null);
   const [parsed, setParsed] = useState<{ plots: Plot[]; crs: Crs } | null>(null);
-  const [basemap, setBasemap] = useState<"satellite" | "none">("satellite");
+  const [basemap, setBasemap] = useState<BasemapId>("satellite");
+  const [mapMenuOpen, setMapMenuOpen] = useState(false);
   const [zoom, setZoom] = useState<{ dir: 1 | -1; n: number } | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const workerRef = useRef<Worker | null>(null);
+  const mapMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!mapMenuOpen) return;
+    const dismiss = (event: PointerEvent) => { if (!mapMenuRef.current?.contains(event.target as Node)) setMapMenuOpen(false); };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [mapMenuOpen]);
 
   async function chooseBoundary(file: File | null) {
     setBoundaryFile(file);
@@ -214,7 +223,7 @@ export function ParcelApp() {
   return (
     <main className="relative h-dvh">
       <Toaster theme="light" position="top-center" />
-      <MapCanvas basemap={basemap} original={showOriginal ? original : null} shifted={showShifted ? shifted : null} image={image} zoom={zoom} />
+      <MapCanvas basemap={basemap} original={original} shifted={shifted} showOriginal={showOriginal} showShifted={showShifted} image={image} zoom={zoom} />
       <div className="map-chrome">
         <div className="glass pointer-events-auto flex items-center gap-3 rounded-2xl px-3 py-2">
           <div className="min-w-0">
@@ -232,10 +241,11 @@ export function ParcelApp() {
               <Minus className="h-4 w-4" />
             </IconButton>
           </div>
-          <div className="glass flex h-10 overflow-hidden rounded-2xl">
-            <IconButton label={t("Map style")} onClick={() => setBasemap((item) => (item === "satellite" ? "none" : "satellite"))}>
-              <Layers className="h-4 w-4" />
-            </IconButton>
+          <div ref={mapMenuRef} className="relative glass flex h-10 rounded-2xl" onKeyDown={(event) => { if (event.key === "Escape") setMapMenuOpen(false); }}>
+            <IconButton label={t("Map style")} onClick={() => setMapMenuOpen((open) => !open)}><Layers className="h-4 w-4" /></IconButton>
+            {mapMenuOpen ? <div role="menu" className="absolute left-0 top-12 z-50 grid w-40 rounded-xl bg-white p-1 shadow-lg">
+              {BASEMAP_LABELS.map((item) => <button key={item.id} type="button" role="menuitemradio" aria-checked={basemap === item.id} className={cn("rounded-lg px-2 py-1.5 text-left text-sm", basemap === item.id && "bg-black/5 font-medium")} onClick={() => { setBasemap(item.id); setMapMenuOpen(false); }}>{t(item.label)}</button>)}
+            </div> : null}
           </div>
         </div>
       </div>
@@ -245,27 +255,18 @@ export function ParcelApp() {
             <h1 className="text-lg font-semibold tracking-tight">Parcel</h1>
             <span className="text-xs text-muted">{t("Files stay in this browser.")}</span>
           </div>
-          <div className="flex flex-col gap-2 px-4 py-3">
+          <div className="flex flex-col gap-1 px-4 py-2">
             <FileSlot label={t("Boundary")} hint={t("Zipped shapefile, GeoPackage, or GeoJSON.")} file={boundaryFile} accept=".zip,.gpkg,.geojson,.json,.shp,.shx,.dbf,.prj,.cpg" multiple onFiles={(files) => void chooseBoundaryFiles(files)} onFile={(file) => void chooseBoundary(file)} />
             <FileSlot label={t("Orthomosaic")} hint="GeoTIFF." note={t("RGB GeoTIFF with red, green and blue as bands 1–3, or a multispectral GeoTIFF.")} file={rgbFile} accept=".tif,.tiff" onFile={(file) => void chooseOrtho(file)} />
             {bandInfo?.kind === "multi" ? <BandPicker info={bandInfo} value={bandPick} onChange={setBandPick} t={t} /> : null}
             <FileSlot label={t("DSM")} hint="GeoTIFF" file={dsmFile} accept=".tif,.tiff" onFile={setDsmFile} />
             <FileSlot label={t("CHM, optional")} hint="GeoTIFF" file={chmFile} accept=".tif,.tiff" onFile={setChmFile} />
             <FileSlot label={t("DTM, optional")} hint="GeoTIFF" file={dtmFile} accept=".tif,.tiff" onFile={setDtmFile} />
-            <p className="text-[13px] leading-snug text-muted">
-              {t("Survey GCPs with RTK GNSS on a tripod. A phone GPS is typically off by meters.")}{" "}
-              <a className="text-blue" href={MANUAL} target="_blank" rel="noreferrer">
-                {t("UAS manual")}
-              </a>
-              {" · "}
-              <button type="button" className="text-blue" onClick={() => setDetailsOpen(true)}>
-                {t("Details")}
-              </button>
-            </p>
+            <button type="button" className="flex items-center gap-1 self-start text-xs text-muted" onClick={() => setDetailsOpen(true)} title={t("Ground control")} aria-label={t("Ground control")}><Info className="h-4 w-4" />{t("Ground control")}</button>
           </div>
-          <div className="border-t border-black/5 px-4 py-3">
-            <h2 className="mb-2 text-sm font-medium">{t("Parameters")}</h2>
-            <div className="grid grid-cols-2 gap-2">
+          <div className="border-t border-black/5 px-4 py-2">
+            <h2 className="mb-1 text-sm font-medium">{t("Parameters")}</h2>
+            <div className="grid grid-cols-3 gap-x-2 gap-y-1">
               {PARAM_FIELDS.map((field) => (
                 <label key={field.key} className="field">
                   <span className="flex items-center">{t(field.label)}<ParameterInfo text={t(PARAMETER_HELP[field.key])} />{suggestions && field.key in suggestions && !edited.has(field.key) ? <span className="text-[10px]">{t("Auto")}</span> : null}</span>
@@ -277,7 +278,7 @@ export function ParcelApp() {
                   />
                 </label>
               ))}
-              <label className="field col-span-2">
+              <label className="field">
                 <span className="flex items-center">{t("Rows, optional")}<ParameterInfo text={t(PARAMETER_HELP.rows)} /></span>
                 <input
                   type="text"
@@ -309,7 +310,7 @@ export function ParcelApp() {
                 <label><input type="checkbox" checked={showOriginal} onChange={(event) => setShowOriginal(event.target.checked)} /> {t("Original")}</label>
                 <label><input type="checkbox" checked={showShifted} onChange={(event) => setShowShifted(event.target.checked)} /> {t("Re-centered")}</label>
               </div>
-              <h2 className="text-sm font-medium">{t("Summary")}</h2>
+              <details><summary className="cursor-pointer text-sm font-medium">{t("Summary")}</summary>
               <p className="mt-1 text-sm">{t(result.method === "chm" ? "Provided CHM" : result.method === "dtm" ? "DSM − DTM, phase correlation and a plane" : "DSM − rolling 5th percentile")}</p>
               <p className="text-sm text-muted">
                 {fillText("Median shift {m} m", { m: num(medianShift(result)) })}
@@ -341,6 +342,7 @@ export function ParcelApp() {
                   </li>
                 ))}
               </ul>
+              </details>
             </div>
           ) : null}
         </section>
@@ -463,10 +465,10 @@ function FileSlot({
 }) {
   return (
     <div className="file-row">
-      <div className="min-w-0">
-        <div className="text-sm">{label}</div>
-        <div className="truncate text-xs text-muted">{file ? file.name : hint}</div>
-        {note ? <div className="text-xs leading-snug text-muted">{note}</div> : null}
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <span className="shrink-0 text-sm">{label}</span>
+        <ParameterInfo text={note ? `${hint} ${note}` : hint} />
+        <span className="truncate text-xs text-muted" title={file?.name}>{file?.name}</span>
       </div>
       <label>
         <input
